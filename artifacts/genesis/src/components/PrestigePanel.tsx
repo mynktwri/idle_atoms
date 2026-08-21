@@ -10,7 +10,9 @@ export function PrestigePanel() {
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   const potentialDust = calculateCosmicDust(state.lifetimeEnergy);
-  const isEligible = state.tier >= 5;
+  // Placeholder gate: max tier is now 4 (Galactic/Black Hole Chamber). Once
+  // the black hole mechanic exists this should check isSupermassive instead.
+  const isEligible = state.tier >= 4;
   const canPrestige = isEligible && potentialDust >= 1;
 
   const handlePrestige = () => {
@@ -49,7 +51,7 @@ export function PrestigePanel() {
 
         {!isEligible ? (
           <p className="text-xs text-muted-foreground text-center font-mono">
-            Requires Tier 5 (Galactic)<br/>Current: Tier {state.tier}
+            Requires Tier 4 (Galactic)<br/>Current: Tier {state.tier}
           </p>
         ) : !canPrestige ? (
           <p className="text-xs text-muted-foreground text-center font-mono">

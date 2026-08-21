@@ -58,22 +58,12 @@ export const UPGRADES: UpgradeConfig[] = [
   {
     id: "fusion-boost",
     name: "Chain Reaction",
-    description: "Fusion Chambers ×2 output.",
+    description: "Accelerated Fusion ×2 output.",
     cost: 12000,     // 12.0 keV
-    unlockCondition: (state) => (state.buildings["fusion-chamber"] || 0) >= 10,
-    effect: "Fusion Chambers ×2",
+    unlockCondition: (state) => (state.buildings["accelerated-fusion"] || 0) >= 10,
+    effect: "Accelerated Fusion ×2",
     multiplier: 2,
-    targetBuilding: "fusion-chamber"
-  },
-  {
-    id: "stellar-boost",
-    name: "Nebula Tap",
-    description: "Stellar Nurseries ×3 output.",
-    cost: 120000,    // 120 keV
-    unlockCondition: (state) => (state.buildings["stellar-nursery"] || 0) >= 10,
-    effect: "Stellar Nurseries ×3",
-    multiplier: 3,
-    targetBuilding: "stellar-nursery"
+    targetBuilding: "accelerated-fusion"
   },
   {
     id: "auto-collide-1",
@@ -82,15 +72,5 @@ export const UPGRADES: UpgradeConfig[] = [
     cost: 150,       // 150 eV
     unlockCondition: (state) => (state.buildings["atom-collider"] || 0) >= 5,
     effect: "+1 eV/sec passive"
-  },
-  {
-    id: "matter-harvest",
-    name: "Matter Condenser",
-    description: "Fusion Chambers produce ×3 matter.",
-    cost: 25000,     // 25.0 keV
-    unlockCondition: (state) => state.matter > 10,
-    effect: "Fusion Chambers matter ×3",
-    multiplier: 3,
-    targetBuilding: "fusion-chamber-matter"
   }
 ];

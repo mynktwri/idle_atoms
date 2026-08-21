@@ -10,6 +10,7 @@ export function useGameLoop() {
     const interval = setInterval(() => {
       const rates = computeRates(state);
       state.tick(rates.energyDelta, rates.matterDelta);
+      state.tickSystemGrowth(0.2);
     }, 200);
 
     return () => clearInterval(interval);

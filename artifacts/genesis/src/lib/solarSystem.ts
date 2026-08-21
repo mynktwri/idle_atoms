@@ -9,33 +9,40 @@
 
 export type SpectralClass = "O" | "B" | "A" | "F" | "G" | "K" | "M";
 
+/**
+ * Real main-sequence mass boundaries (in solar masses) per spectral class —
+ * not a placeholder, this is the standard astronomical classification. A
+ * star's class is now determined by the Stellar Forge's `finalMassKg`
+ * output, not rolled randomly.
+ */
 export interface SpectralClassConfig {
   id: SpectralClass;
   name: string;
-  /** Roll weight — hotter/rarer classes are less common, matches real stellar population statistics loosely. */
-  weight: number;
+  minSolarMasses: number; // inclusive lower bound
   minPlanets: number;
   maxPlanets: number;
 }
 
+const SOLAR_MASS_KG = 1.989e30;
+
 export const SPECTRAL_CLASSES: SpectralClassConfig[] = [
-  { id: "O", name: "O-type (blue giant)", weight: 1, minPlanets: 2, maxPlanets: 3 },
-  { id: "B", name: "B-type (blue-white)", weight: 2, minPlanets: 2, maxPlanets: 4 },
-  { id: "A", name: "A-type (white)", weight: 4, minPlanets: 3, maxPlanets: 5 },
-  { id: "F", name: "F-type (yellow-white)", weight: 6, minPlanets: 3, maxPlanets: 6 },
-  { id: "G", name: "G-type (yellow, Sun-like)", weight: 8, minPlanets: 4, maxPlanets: 10 },
-  { id: "K", name: "K-type (orange)", weight: 10, minPlanets: 4, maxPlanets: 9 },
-  { id: "M", name: "M-type (red dwarf)", weight: 15, minPlanets: 4, maxPlanets: 8 },
+  { id: "M", name: "M-type (red dwarf)", minSolarMasses: 0, minPlanets: 4, maxPlanets: 8 },
+  { id: "K", name: "K-type (orange)", minSolarMasses: 0.45, minPlanets: 4, maxPlanets: 9 },
+  { id: "G", name: "G-type (yellow, Sun-like)", minSolarMasses: 0.8, minPlanets: 4, maxPlanets: 10 },
+  { id: "F", name: "F-type (yellow-white)", minSolarMasses: 1.04, minPlanets: 3, maxPlanets: 6 },
+  { id: "A", name: "A-type (white)", minSolarMasses: 1.4, minPlanets: 3, maxPlanets: 5 },
+  { id: "B", name: "B-type (blue-white)", minSolarMasses: 2.1, minPlanets: 2, maxPlanets: 4 },
+  { id: "O", name: "O-type (blue giant)", minSolarMasses: 16, minPlanets: 2, maxPlanets: 3 },
 ];
 
-export function rollSpectralClass(): SpectralClass {
-  const totalWeight = SPECTRAL_CLASSES.reduce((sum, c) => sum + c.weight, 0);
-  let roll = Math.random() * totalWeight;
+/** Classifies a star by its real ignited mass — hotter/more massive stars get fewer required planets (shorter-lived protoplanetary disk). */
+export function spectralClassForMass(massKg: number): SpectralClass {
+  const solarMasses = massKg / SOLAR_MASS_KG;
+  let result: SpectralClassConfig = SPECTRAL_CLASSES[0];
   for (const c of SPECTRAL_CLASSES) {
-    roll -= c.weight;
-    if (roll <= 0) return c.id;
+    if (solarMasses >= c.minSolarMasses) result = c;
   }
-  return SPECTRAL_CLASSES[SPECTRAL_CLASSES.length - 1].id;
+  return result.id;
 }
 
 export function requiredPlanetsFor(spectralClass: SpectralClass): number {
@@ -44,8 +51,9 @@ export function requiredPlanetsFor(spectralClass: SpectralClass): number {
 }
 
 /** 0-8 random comets/asteroids per system, per the design spec. Bonus content, not gating. */
+const MAX_SMALL_BODIES = 8;
 export function rollSmallBodyCount(): number {
-  return Math.floor(Math.random() * 9); // 0-8 inclusive
+  return Math.floor(Math.random() * (MAX_SMALL_BODIES + 1));
 }
 
 export type BodyType = "planet" | "gas-giant" | "ice-giant" | "comet" | "asteroid";
@@ -81,9 +89,23 @@ export interface CelestialBody {
   createdAt: number;
 }
 
+/**
+ * Emitted by the Stellar Forge chamber on ignition (see
+ * docs/superpowers/specs/2026-08-20-stellar-forge-design.md). This is the
+ * integration contract between that chamber and this module — field names
+ * and types must match that spec's `IgnitedStar` exactly.
+ */
+export interface IgnitedStar {
+  finalMassKg: number;
+  composition: { element: string; fraction: number }[];
+  coreTemperatureK: number;
+}
+
 export interface SolarSystem {
   id: string;
-  spectralClass: SpectralClass;
+  /** null until the Stellar Forge ignites a star for this system. */
+  star: IgnitedStar | null;
+  spectralClass: SpectralClass | null;
   requiredPlanets: number;
   planets: CelestialBody[];
   smallBodies: CelestialBody[];
@@ -97,8 +119,22 @@ function nextBodyId(prefix: string): string {
   return `${prefix}-${bodyCounter}`;
 }
 
+/** A system starts empty and unignited — no star, no planets, no small bodies until the Stellar Forge fires. */
 export function createSolarSystem(id: string, now: number): SolarSystem {
-  const spectralClass = rollSpectralClass();
+  return {
+    id,
+    star: null,
+    spectralClass: null,
+    requiredPlanets: 0,
+    planets: [],
+    smallBodies: [],
+    startedAt: now,
+  };
+}
+
+/** Called once the Stellar Forge hands off an ignited star — rolls the spectral class (by real mass), required planet count, and small bodies. */
+export function applyIgnitedStar(system: SolarSystem, ignitedStar: IgnitedStar, now: number): SolarSystem {
+  const spectralClass = spectralClassForMass(ignitedStar.finalMassKg);
   const requiredPlanets = requiredPlanetsFor(spectralClass);
   const smallBodyCount = rollSmallBodyCount();
   const smallBodies: CelestialBody[] = Array.from({ length: smallBodyCount }, () => ({
@@ -110,16 +146,16 @@ export function createSolarSystem(id: string, now: number): SolarSystem {
   }));
 
   return {
-    id,
+    ...system,
+    star: ignitedStar,
     spectralClass,
     requiredPlanets,
-    planets: [],
     smallBodies,
-    startedAt: now,
   };
 }
 
 export function isSystemComplete(system: SolarSystem): boolean {
-  return system.planets.length >= system.requiredPlanets &&
+  return system.star !== null &&
+    system.planets.length >= system.requiredPlanets &&
     system.planets.every(p => p.stage === "cleared");
 }

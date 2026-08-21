@@ -75,11 +75,10 @@ const randInt   = (lo: number, hi: number) => Math.floor(randRange(lo, hi + 1));
 
 // Per-tier palette [core hex, glow hex]
 const TIER_HEX: [number, number][] = [
-  [0x7799ff, 0x4455cc],   // 1 — atomic:    blue-violet
-  [0x22ddff, 0x0088bb],   // 2 — molecular: cyan
-  [0xff9900, 0xffcc00],   // 3 — stellar:   orange / gold
-  [0xbb44ff, 0x00eeff],   // 4 — planetary: nebula purple / cyan
-  [0xff44cc, 0xffffff],   // 5 — galactic:  cosmic pink / white
+  [0x7799ff, 0x4455cc],   // 1 — atomic:      blue-violet
+  [0x22ddff, 0x0088bb],   // 2 — molecular:   cyan
+  [0xff9900, 0xffcc00],   // 3 — solar system: orange / gold
+  [0xff44cc, 0xffffff],   // 4 — galactic:    cosmic pink / white
 ];
 
 /** Hex -> "r,g,b", blended k of the way from white back to the tier colour. */
@@ -712,7 +711,7 @@ export function ReactionWindow() {
       className="relative overflow-hidden bg-black cursor-crosshair border border-white/10"
     >
       <div className="absolute bottom-3 left-3 pointer-events-none select-none opacity-35 font-mono text-[10px] text-muted-foreground tracking-widest">
-        SYS.TIER // {state.tier}
+        REACTION CHAMBER
       </div>
     </div>
   );

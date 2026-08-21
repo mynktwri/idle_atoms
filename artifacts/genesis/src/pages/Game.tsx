@@ -2,9 +2,10 @@ import React from "react";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
 import { useGameLoop } from "../hooks/useGameLoop";
 import { useGameState } from "../hooks/useGameState";
-import { ReactionWindow } from "../components/ReactionWindow";
+import { ChamberHost } from "../components/ChamberHost";
 import { ResourceBar } from "../components/ResourceBar";
 import { CollideButton } from "../components/CollideButton";
+import { AccelerateButton } from "../components/AccelerateButton";
 import { BuildingPanel } from "../components/BuildingPanel";
 import { UpgradePanel } from "../components/UpgradePanel";
 import { PrestigePanel } from "../components/PrestigePanel";
@@ -21,8 +22,8 @@ export default function Game() {
       <div className="sticky top-0 z-20 bg-background flex justify-center pt-5 pb-4
                       border-b border-border/40 shadow-[0_4px_24px_rgba(0,0,0,0.5)]">
         {/* Wrapper so we can position the reset button relative to the canvas */}
-        <div className="relative">
-          <ReactionWindow />
+        <div className="relative flex gap-4">
+          <ChamberHost tier={state.tier} />
           <button
             onClick={() => {
               if (confirm("Wipe save? This cannot be undone.")) state.resetSave();
@@ -43,7 +44,10 @@ export default function Game() {
         <div className="w-full max-w-[560px]">
 
           <ResourceBar />
-          <CollideButton />
+          <div className="p-6 flex gap-3 justify-center border-b border-border/50">
+            <CollideButton />
+            {state.tier >= 2 && <AccelerateButton />}
+          </div>
 
           <TabsPrimitive.Root defaultValue="buildings" className="flex flex-col">
             <TabsPrimitive.List className="flex border-b border-border/50 px-4">
@@ -73,7 +77,8 @@ export default function Game() {
                            transition-colors relative"
               >
                 Prestige
-                {state.tier >= 5 && (
+                {/* Placeholder: max tier is now 4; will switch to isSupermassive once the black hole mechanic exists */}
+                {state.tier >= 4 && (
                   <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-accent animate-pulse" />
                 )}
               </TabsPrimitive.Trigger>

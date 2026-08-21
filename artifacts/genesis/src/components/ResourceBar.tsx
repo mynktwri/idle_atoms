@@ -25,7 +25,7 @@ export function ResourceBar() {
             TIER {state.tier}
           </div>
           
-          {state.tier >= 2 && (
+          {state.tier >= 3 && (
             <div className="flex flex-col items-end mt-2">
               <span className="text-xs font-mono text-muted-foreground uppercase">Matter</span>
               <span className="text-lg font-mono font-semibold text-secondary drop-shadow-[0_0_5px_rgba(0,191,255,0.4)]">
