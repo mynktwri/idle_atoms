@@ -8,7 +8,7 @@ import {
   FUSION_SUSTAIN_THRESHOLD_EV_PER_SEC,
   FUSION_SUSTAIN_REQUIRED_SECONDS,
 } from "../lib/fusionChain";
-import { createSolarSystem, applyIgnitedStar, isSystemComplete, stageForMass, MAX_PLANET_MASS_JUPITER, type SolarSystem, type IgnitedStar } from "../lib/solarSystem";
+import { createSolarSystem, applyIgnitedStar, isSystemComplete, stageForMass, MAX_PLANET_MASS_JUPITER, rollTargetMassKg, type SolarSystem, type IgnitedStar } from "../lib/solarSystem";
 
 // Tier 3 balance constants — PLACEHOLDER, tune freely. Exported so the
 // Creation Window UI (SolarCreationWindow.tsx) can display/gate on the same
@@ -52,6 +52,7 @@ export interface GameState {
   completedSystemsSummary: { id: string; spectralClass: string; planetCount: number; completedAt: number }[];
 
   igniteCurrentSystem: (ignitedStar: IgnitedStar) => void;
+  rerollForgeTarget: () => void;
   seedPlanet: () => void;
   feedBody: (bodyId: string) => void;
   tickSystemGrowth: (dt: number) => void;
@@ -217,6 +218,13 @@ export const useGameState = create<GameState>()(
         set((state) => {
           if (state.currentSystem.star !== null) return state; // already ignited, ignore
           return { currentSystem: applyIgnitedStar(state.currentSystem, ignitedStar, Date.now()) };
+        });
+      },
+
+      rerollForgeTarget: () => {
+        set((state) => {
+          if (state.currentSystem.star !== null) return state; // already ignited — nothing to reroll
+          return { currentSystem: { ...state.currentSystem, targetMassKg: rollTargetMassKg() } };
         });
       },
 
