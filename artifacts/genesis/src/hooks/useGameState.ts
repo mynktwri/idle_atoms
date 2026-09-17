@@ -68,6 +68,11 @@ export interface GameState {
   prestige: () => void;
   resetSave: () => void;
   tick: (energyDelta: number, matterDelta: number) => void;
+
+  /** Debug-only: force the tier directly. Safe to call anytime — computeTier
+   * only ever ratchets forward from currentTier, so this can't corrupt later
+   * progression. See config/debug.ts for the panel that calls this. */
+  debugSetTier: (tier: number) => void;
 }
 
 const initialState = {
@@ -386,6 +391,10 @@ export const useGameState = create<GameState>()(
 
       resetSave: () => {
         set({ ...initialState, buildings: {}, upgrades: new Set<string>() });
+      },
+
+      debugSetTier: (tier: number) => {
+        set({ tier });
       }
     }),
     {

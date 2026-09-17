@@ -9,6 +9,7 @@ import { AccelerateButton } from "../components/AccelerateButton";
 import { BuildingPanel } from "../components/BuildingPanel";
 import { UpgradePanel } from "../components/UpgradePanel";
 import { PrestigePanel } from "../components/PrestigePanel";
+import { DebugPanel } from "../components/DebugPanel";
 import { Trash2 } from "lucide-react";
 
 export default function Game() {
@@ -17,6 +18,7 @@ export default function Game() {
 
   return (
     <div className="h-[100dvh] w-full bg-background text-foreground font-sans flex flex-col overflow-y-auto">
+      <DebugPanel />
 
       {/* ── Sticky simulation window ───────────────────────────────────────── */}
       <div className="sticky top-0 z-20 bg-background flex justify-center pt-5 pb-4
