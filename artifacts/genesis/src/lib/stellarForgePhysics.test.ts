@@ -78,3 +78,63 @@ describe("resolveCompression", () => {
     expect(b.x).toBeCloseTo(3.625, 10);
   });
 });
+
+import {
+  decayHeatPool,
+  computeCoreTemperatureK,
+  glowIntensity,
+  hasIgnited,
+  GLOW_THRESHOLD_K,
+  IGNITION_THRESHOLD_K,
+} from "./stellarForgePhysics";
+
+describe("decayHeatPool", () => {
+  it("reduces the pool proportionally to dt", () => {
+    expect(decayHeatPool(100, 1)).toBeCloseTo(50, 10);
+  });
+
+  it("never goes negative", () => {
+    expect(decayHeatPool(100, 10)).toBe(0);
+  });
+});
+
+describe("computeCoreTemperatureK", () => {
+  it("is zero with no atoms", () => {
+    expect(computeCoreTemperatureK([], 0)).toBe(0);
+  });
+
+  it("averages kinetic energy plus heat pool across all atoms", () => {
+    const atoms: ForgeAtom[] = [
+      { x: 0, y: 0, vx: 1, vy: 0, mass: HYDROGEN_MASS_KG },
+      { x: 0, y: 0, vx: 0, vy: 0, mass: HYDROGEN_MASS_KG },
+    ];
+    expect(computeCoreTemperatureK(atoms, 1e-20)).toBeCloseTo(243.236, 2);
+  });
+});
+
+describe("glowIntensity", () => {
+  it("is 0 at or below the glow threshold", () => {
+    expect(glowIntensity(GLOW_THRESHOLD_K)).toBe(0);
+    expect(glowIntensity(0)).toBe(0);
+  });
+
+  it("is 1 at or above the ignition threshold", () => {
+    expect(glowIntensity(IGNITION_THRESHOLD_K)).toBe(1);
+    expect(glowIntensity(IGNITION_THRESHOLD_K * 2)).toBe(1);
+  });
+
+  it("ramps linearly between the two thresholds", () => {
+    const mid = (GLOW_THRESHOLD_K + IGNITION_THRESHOLD_K) / 2;
+    expect(glowIntensity(mid)).toBeCloseTo(0.5, 10);
+  });
+});
+
+describe("hasIgnited", () => {
+  it("is false below the ignition threshold", () => {
+    expect(hasIgnited(IGNITION_THRESHOLD_K - 1)).toBe(false);
+  });
+
+  it("is true at or above the ignition threshold", () => {
+    expect(hasIgnited(IGNITION_THRESHOLD_K)).toBe(true);
+  });
+});

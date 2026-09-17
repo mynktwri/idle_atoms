@@ -134,3 +134,39 @@ export function resolveCompression(
   }
   return { excessHeatJ };
 }
+
+// ---------------------------------------------------------------------------
+// TEMPERATURE — whole-chamber average energy per atom, converted to Kelvin
+// via the real ideal-gas relation E_avg = (3/2) k_B T. heatPoolJ (from
+// resolveCompression) is spread evenly across all atoms present.
+// ---------------------------------------------------------------------------
+export const BOLTZMANN_CONSTANT = 1.380649e-23; // J/K, CODATA exact
+export const HEAT_POOL_DECAY_PER_SEC = 0.5;     // tunable — fraction of heatPoolJ lost per second
+export const GLOW_THRESHOLD_K = 2_000_000;      // tunable
+export const IGNITION_THRESHOLD_K = 10_000_000; // ~1e7 K, real H-fusion ignition temperature, tunable
+
+export function decayHeatPool(heatPoolJ: number, dt: number): number {
+  return Math.max(0, heatPoolJ * (1 - HEAT_POOL_DECAY_PER_SEC * dt));
+}
+
+export function computeCoreTemperatureK(atoms: ForgeAtom[], heatPoolJ: number): number {
+  if (atoms.length === 0) return 0;
+  let keJ = 0;
+  for (const a of atoms) {
+    const vMps = Math.hypot(a.vx, a.vy) * VELOCITY_SCALE;
+    keJ += 0.5 * a.mass * vMps * vMps;
+  }
+  const avgJ = (keJ + heatPoolJ) / atoms.length;
+  return (2 / 3) * avgJ / BOLTZMANN_CONSTANT;
+}
+
+/** 0 at/below GLOW_THRESHOLD_K, 1 at/above IGNITION_THRESHOLD_K, linear between. */
+export function glowIntensity(coreTemperatureK: number): number {
+  if (coreTemperatureK <= GLOW_THRESHOLD_K) return 0;
+  if (coreTemperatureK >= IGNITION_THRESHOLD_K) return 1;
+  return (coreTemperatureK - GLOW_THRESHOLD_K) / (IGNITION_THRESHOLD_K - GLOW_THRESHOLD_K);
+}
+
+export function hasIgnited(coreTemperatureK: number): boolean {
+  return coreTemperatureK >= IGNITION_THRESHOLD_K;
+}
