@@ -70,3 +70,67 @@ export function applyForgeGravity(atoms: ForgeAtom[], dt: number): void {
     MAX_ACCEL_PER_PAIR,
   );
 }
+
+// ---------------------------------------------------------------------------
+// CONTACT / COMPRESSION — atoms are allowed to overlap up to MAX_OVERLAP_PCT
+// of their summed radii. Within that zone, contact is an ordinary elastic
+// bounce. Beyond it, position holds at the floor instead of separating
+// further, and the closing energy that would have pushed them tighter is
+// converted to heat instead of a bounce (a perfectly-inelastic-along-normal
+// impulse, e=0, same impulse formula shape as atomPhysics.ts's ionize case).
+// ---------------------------------------------------------------------------
+export const FORGE_ATOM_RADIUS = 2.5; // px, tunable — all atoms are hydrogen for now
+export const MAX_OVERLAP_PCT = 0.15;  // tunable — max allowed compression depth
+
+export interface CompressionResult {
+  /** Joules that exceeded the MAX_OVERLAP_PCT positional-correction budget for this pair. */
+  excessHeatJ: number;
+}
+
+export function resolveCompression(
+  a: ForgeAtom,
+  b: ForgeAtom,
+  radius: number = FORGE_ATOM_RADIUS,
+): CompressionResult {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const dist = Math.hypot(dx, dy);
+  const minD = radius * 2;
+  if (dist >= minD || dist === 0) return { excessHeatJ: 0 };
+
+  const nx = dx / dist, ny = dy / dist;
+  const overlapPct = (minD - dist) / minD;
+  const invA = 1 / a.mass, invB = 1 / b.mass;
+  const vNGame = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+
+  if (overlapPct <= MAX_OVERLAP_PCT) {
+    // Within the allowed compression zone: ordinary elastic separation.
+    const overlap = minD - dist;
+    a.x -= nx * overlap * 0.5; a.y -= ny * overlap * 0.5;
+    b.x += nx * overlap * 0.5; b.y += ny * overlap * 0.5;
+    if (vNGame < 0) {
+      const jGame = (-2 * vNGame) / (invA + invB);
+      a.vx -= jGame * invA * nx; a.vy -= jGame * invA * ny;
+      b.vx += jGame * invB * nx; b.vy += jGame * invB * ny;
+    }
+    return { excessHeatJ: 0 };
+  }
+
+  // Beyond the allowed compression floor: hold position at the floor instead
+  // of separating further.
+  const floorDist = minD * (1 - MAX_OVERLAP_PCT);
+  const correction = (floorDist - dist) / 2;
+  a.x -= nx * correction; a.y -= ny * correction;
+  b.x += nx * correction; b.y += ny * correction;
+
+  let excessHeatJ = 0;
+  if (vNGame < 0) {
+    const vNMps = vNGame * VELOCITY_SCALE;
+    const mu = 1 / (invA + invB);
+    excessHeatJ = 0.5 * mu * vNMps * vNMps; // KE removed from the normal component
+    const jMps = -vNMps / (invA + invB);    // e=0 impulse: brings vN to zero
+    const jGame = jMps / VELOCITY_SCALE;
+    a.vx -= jGame * invA * nx; a.vy -= jGame * invA * ny;
+    b.vx += jGame * invB * nx; b.vy += jGame * invB * ny;
+  }
+  return { excessHeatJ };
+}
