@@ -25,6 +25,19 @@ export interface SpectralClassConfig {
 
 const SOLAR_MASS_KG = 1.989e30;
 
+// ---------------------------------------------------------------------------
+// TARGET MASS ROLL — a display-only goal shown by the Stellar Forge. Ignition
+// itself is gated purely on core temperature (see
+// docs/superpowers/specs/2026-08-20-stellar-forge-design.md); this just gives
+// the player something to aim for.
+// ---------------------------------------------------------------------------
+export const MIN_TARGET_MASS_KG = 5e29; // tunable placeholder
+export const MAX_TARGET_MASS_KG = 4.5e30; // tunable placeholder
+
+export function rollTargetMassKg(): number {
+  return MIN_TARGET_MASS_KG + Math.random() * (MAX_TARGET_MASS_KG - MIN_TARGET_MASS_KG);
+}
+
 export const SPECTRAL_CLASSES: SpectralClassConfig[] = [
   { id: "M", name: "M-type (red dwarf)", minSolarMasses: 0, minPlanets: 4, maxPlanets: 8 },
   { id: "K", name: "K-type (orange)", minSolarMasses: 0.45, minPlanets: 4, maxPlanets: 9 },
@@ -105,6 +118,8 @@ export interface SolarSystem {
   id: string;
   /** null until the Stellar Forge ignites a star for this system. */
   star: IgnitedStar | null;
+  /** Display-only goal for the Stellar Forge — rolled at system creation, re-rolled by "New Star". Ignition is gated on core temperature, never on hitting this. */
+  targetMassKg: number;
   spectralClass: SpectralClass | null;
   requiredPlanets: number;
   planets: CelestialBody[];
@@ -129,6 +144,7 @@ export function createSolarSystem(id: string, now: number): SolarSystem {
     planets: [],
     smallBodies: [],
     startedAt: now,
+    targetMassKg: rollTargetMassKg(),
   };
 }
 
