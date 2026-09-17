@@ -23,7 +23,7 @@ export interface SpectralClassConfig {
   maxPlanets: number;
 }
 
-const SOLAR_MASS_KG = 1.989e30;
+export const SOLAR_MASS_KG = 1.989e30;
 
 // ---------------------------------------------------------------------------
 // TARGET MASS ROLL — a display-only goal shown by the Stellar Forge. Ignition

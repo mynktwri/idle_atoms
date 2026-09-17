@@ -176,9 +176,21 @@ export function hasIgnited(coreTemperatureK: number): boolean {
 // IGNITION SNAPSHOT — the handoff to lib/solarSystem.ts's
 // igniteCurrentSystem (already built). The Forge only reports what it made;
 // it does not compute energy output or a stellar class itself.
+//
+// FORGE_MASS_SCALE bridges sim-to-real the same way GRAVITY_SCALE and
+// VELOCITY_SCALE do above: a raw sum of clicked-atom masses (each one real
+// HYDROGEN_MASS_KG, ~1.66e-27 kg) would land ~54 orders of magnitude below
+// solarSystem.ts's MIN_TARGET_MASS_KG/MAX_TARGET_MASS_KG (0.25-2.26 solar
+// masses), making the target unreachable and pinning spectralClassForMass to
+// "M" forever. At 1e54, one clicked atom represents ~1.66e27 kg of accreted
+// hydrogen — coincidentally close to one Jupiter mass — so a few hundred to
+// a few thousand clicks (a plausible play session) lands finalMassKg
+// squarely in that target range.
 // ---------------------------------------------------------------------------
+export const FORGE_MASS_SCALE = 1e54; // tunable — sim atom count -> real stellar mass
+
 export function snapshotIgnition(atoms: ForgeAtom[], coreTemperatureK: number): IgnitedStar {
-  const finalMassKg = atoms.reduce((sum, a) => sum + a.mass, 0);
+  const finalMassKg = atoms.reduce((sum, a) => sum + a.mass, 0) * FORGE_MASS_SCALE;
   return {
     finalMassKg,
     composition: [{ element: "H", fraction: 1 }], // isotopic tracking is future scope

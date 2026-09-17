@@ -1,6 +1,7 @@
 import { useRef, useEffect, useCallback, useState } from "react";
 import { useGameState } from "../hooks/useGameState";
 import { onSpawnAtom } from "../lib/atomSpawner";
+import { SOLAR_MASS_KG } from "../lib/solarSystem";
 import {
   applyCentralPull,
   applyForgeGravity,
@@ -39,6 +40,14 @@ const WINDOW_WIDTH = 560;
 const WINDOW_HEIGHT = 380;
 const WINDOW_RADIUS = 20;
 
+/**
+ * Radius (px) of the synthesized "ignited star" sprite drawn once the forge
+ * is locked, per solar mass of `star.finalMassKg`. Atom refs never persist
+ * across reload (by design — see the render section below), but `star` does,
+ * so deriving the sprite from it keeps the ignited render reload-safe.
+ */
+export const IGNITED_STAR_RENDER_SCALE = 6; // px per solar mass, tunable
+
 function randomSpawnPoint(hw: number, hh: number): { x: number; y: number } {
   return {
     x: (Math.random() - 0.5) * (hw * 2 - FORGE_ATOM_RADIUS * 4),
@@ -64,12 +73,21 @@ export function StellarForgeWindow() {
   const forgeLocked = star !== null;
   const lockedRef = useRef(forgeLocked);
   lockedRef.current = forgeLocked;
+  // The rAF `tick` closure is set up once (see the mount effect's `[]` deps)
+  // so it can't see later renders' `star` directly — mirror it into a ref,
+  // same pattern as lockedRef/igniteCurrentSystemRef, so the ignited-star
+  // sprite renders correctly even after a reload rehydrates `star` without
+  // ever re-running the mount effect.
+  const starRef = useRef(star);
+  starRef.current = star;
   const [displayTempK, setDisplayTempK] = useState(0);
   const lastDisplayPushRef = useRef(0);
+  const [atomCount, setAtomCount] = useState(0);
 
   const spawnAtom = useCallback((x: number, y: number) => {
     if (lockedRef.current) return;
     atomsRef.current.push(makeForgeAtom(x, y));
+    setAtomCount(c => c + 1);
   }, []);
 
   useEffect(() => {
@@ -149,13 +167,13 @@ export function StellarForgeWindow() {
       // Render
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       const glow = lockedRef.current ? 1 : glowIntensity(computeCoreTemperatureK(atoms, heatPoolJRef.current));
-      for (const a of atomsRef.current) {
-        const sx = (a.x + hw) * dpr, sy = (hh - a.y) * dpr;
-        const r = FORGE_ATOM_RADIUS * dpr;
 
-        if (glow > 0) {
+      const drawBody = (worldX: number, worldY: number, r: number, glowAmt: number) => {
+        const sx = (worldX + hw) * dpr, sy = (hh - worldY) * dpr;
+
+        if (glowAmt > 0) {
           const gr = ctx.createRadialGradient(sx, sy, 0, sx, sy, r * 3);
-          gr.addColorStop(0, `rgba(255,180,80,${0.5 * glow})`);
+          gr.addColorStop(0, `rgba(255,180,80,${0.5 * glowAmt})`);
           gr.addColorStop(1, "rgba(255,180,80,0)");
           ctx.beginPath();
           ctx.arc(sx, sy, r * 3, 0, Math.PI * 2);
@@ -163,13 +181,31 @@ export function StellarForgeWindow() {
           ctx.fill();
         }
 
-        const coreColor = glow > 0
-          ? `rgb(${Math.round(120 + 135 * glow)},${Math.round(160 - 60 * glow)},${Math.round(255 - 175 * glow)})`
+        const coreColor = glowAmt > 0
+          ? `rgb(${Math.round(120 + 135 * glowAmt)},${Math.round(160 - 60 * glowAmt)},${Math.round(255 - 175 * glowAmt)})`
           : "rgb(120,160,255)";
         ctx.fillStyle = coreColor;
         ctx.beginPath();
         ctx.arc(sx, sy, r, 0, Math.PI * 2);
         ctx.fill();
+      };
+
+      if (lockedRef.current) {
+        // Atom refs are never persisted (no in-canvas physics state survives
+        // reload), but `star` is — so on a fresh mount post-reload,
+        // atomsRef.current is empty and iterating it would render nothing.
+        // Synthesize a single static glowing body from the persisted star's
+        // mass instead, per the spec's "static glowing star sprite".
+        const s = starRef.current;
+        if (s) {
+          const solarMasses = s.finalMassKg / SOLAR_MASS_KG;
+          const r = Math.max(FORGE_ATOM_RADIUS, solarMasses * IGNITED_STAR_RENDER_SCALE) * dpr;
+          drawBody(0, 0, r, 1);
+        }
+      } else {
+        for (const a of atomsRef.current) {
+          drawBody(a.x, a.y, FORGE_ATOM_RADIUS * dpr, glow);
+        }
       }
     };
     rafRef.current = requestAnimationFrame(tick);
@@ -199,6 +235,7 @@ export function StellarForgeWindow() {
     atomsRef.current = [];
     heatPoolJRef.current = 0;
     setDisplayTempK(0);
+    setAtomCount(0);
     rerollForgeTarget();
   }, [rerollForgeTarget]);
 
@@ -230,7 +267,7 @@ export function StellarForgeWindow() {
         {!forgeLocked && (
           <AlertDialog>
             <AlertDialogTrigger asChild>
-              <Button variant="outline" size="sm" data-testid="button-new-star">New Star</Button>
+              <Button variant="outline" size="sm" data-testid="button-new-star" disabled={atomCount === 0}>New Star</Button>
             </AlertDialogTrigger>
             <AlertDialogContent>
               <AlertDialogHeader>
