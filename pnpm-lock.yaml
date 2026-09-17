@@ -6,6 +6,15 @@ settings:
 
 catalogs:
   default:
+    '@replit/vite-plugin-cartographer':
+      specifier: ^0.5.21
+      version: 0.5.21
+    '@replit/vite-plugin-dev-banner':
+      specifier: ^0.1.1
+      version: 0.1.2
+    '@replit/vite-plugin-runtime-error-modal':
+      specifier: ^0.0.6
+      version: 0.0.6
     '@tailwindcss/vite':
       specifier: ^4.1.14
       version: 4.3.3
@@ -249,13 +258,13 @@ importers:
         specifier: ^1.2.0
         version: 1.2.12(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)
       '@replit/vite-plugin-cartographer':
-        specifier: ^0.5.21
+        specifier: 'catalog:'
         version: 0.5.21
       '@replit/vite-plugin-dev-banner':
-        specifier: ^0.1.1
+        specifier: 'catalog:'
         version: 0.1.2
       '@replit/vite-plugin-runtime-error-modal':
-        specifier: ^0.0.6
+        specifier: 'catalog:'
         version: 0.0.6
       '@tailwindcss/typography':
         specifier: ^0.5.15
