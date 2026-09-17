@@ -156,6 +156,17 @@ function migrateSave(persisted: any): any {
     };
   }
 
+  // Stellar Forge (Task 7) added `targetMassKg` to `SolarSystem`. Saves
+  // written before that field existed rehydrate with it `undefined`, which
+  // crashes StellarForgeWindow's `targetMassKg.toExponential(2)`. Backfill a
+  // fresh roll for any pre-existing in-progress system.
+  if (result.currentSystem && result.currentSystem.targetMassKg === undefined) {
+    result.currentSystem = {
+      ...result.currentSystem,
+      targetMassKg: rollTargetMassKg(),
+    };
+  }
+
   return result;
 }
 
