@@ -149,6 +149,7 @@ export function applyNeighborGravity(
   k: number,
   gScale: number,
   softening: number,
+  maxAccel: number = Infinity,
 ): void {
   const n = atoms.length;
   if (n < 2 || k < 1) return;
@@ -180,7 +181,7 @@ export function applyNeighborGravity(
       const bj = atoms[j];
       const dist = Math.sqrt(d2);
       if (dist === 0) continue; // exactly coincident — no defined direction
-      const accel = (G * bj.mass) / (d2 + soft2);
+      const accel = Math.min((G * bj.mass) / (d2 + soft2), maxAccel);
       ai.vx += (accel * (bj.x - ai.x) / dist) * dt;
       ai.vy += (accel * (bj.y - ai.y) / dist) * dt;
     }
