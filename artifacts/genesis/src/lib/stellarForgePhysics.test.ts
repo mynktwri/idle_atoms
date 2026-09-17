@@ -138,3 +138,19 @@ describe("hasIgnited", () => {
     expect(hasIgnited(IGNITION_THRESHOLD_K)).toBe(true);
   });
 });
+
+import { snapshotIgnition } from "./stellarForgePhysics";
+
+describe("snapshotIgnition", () => {
+  it("sums atom masses and records all-hydrogen composition", () => {
+    const atoms: ForgeAtom[] = [
+      { x: 0, y: 0, vx: 0, vy: 0, mass: HYDROGEN_MASS_KG },
+      { x: 1, y: 0, vx: 0, vy: 0, mass: HYDROGEN_MASS_KG },
+      { x: 2, y: 0, vx: 0, vy: 0, mass: HYDROGEN_MASS_KG },
+    ];
+    const star = snapshotIgnition(atoms, 12_000_000);
+    expect(star.finalMassKg).toBeCloseTo(3 * HYDROGEN_MASS_KG, 30);
+    expect(star.composition).toEqual([{ element: "H", fraction: 1 }]);
+    expect(star.coreTemperatureK).toBe(12_000_000);
+  });
+});

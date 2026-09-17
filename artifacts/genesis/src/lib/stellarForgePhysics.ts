@@ -6,6 +6,7 @@
  * See docs/superpowers/specs/2026-08-20-stellar-forge-design.md.
  */
 import { applyNeighborGravity, type CollidingAtom } from "./atomPhysics";
+import type { IgnitedStar } from "./solarSystem";
 
 const AMU_KG = 1.660539066e-27;
 export const HYDROGEN_MASS_KG = 1 * AMU_KG;
@@ -169,4 +170,18 @@ export function glowIntensity(coreTemperatureK: number): number {
 
 export function hasIgnited(coreTemperatureK: number): boolean {
   return coreTemperatureK >= IGNITION_THRESHOLD_K;
+}
+
+// ---------------------------------------------------------------------------
+// IGNITION SNAPSHOT — the handoff to lib/solarSystem.ts's
+// igniteCurrentSystem (already built). The Forge only reports what it made;
+// it does not compute energy output or a stellar class itself.
+// ---------------------------------------------------------------------------
+export function snapshotIgnition(atoms: ForgeAtom[], coreTemperatureK: number): IgnitedStar {
+  const finalMassKg = atoms.reduce((sum, a) => sum + a.mass, 0);
+  return {
+    finalMassKg,
+    composition: [{ element: "H", fraction: 1 }], // isotopic tracking is future scope
+    coreTemperatureK,
+  };
 }
