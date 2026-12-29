@@ -15,14 +15,33 @@ conversion and a whole-chamber temperature model, and exposes threshold
 checks. A new Canvas-2D chamber component (`StellarForgeWindow.tsx`,
 mirroring `FusionWindow.tsx`'s shape) runs this physics in a
 `requestAnimationFrame` loop, renders glow intensity from temperature, and
-freezes/locks on ignition. It's hosted as one tab of a new
-`CreationWindow.tsx` (the other tab, Planets, is an out-of-scope stub for
-now), registered into `ChamberHost.tsx` under the existing `"solar-creation"`
-chamber id.
+freezes/locks on ignition by calling the already-built `igniteCurrentSystem`
+action.
+
+**Amendment (integration reconciliation, before Task 1):** a concurrent
+effort (`docs/superpowers/plans/2026-08-20-tier3-solar-system.md`) already
+built the consumer side of this spec's `IgnitedStar` contract —
+`lib/solarSystem.ts` (`IgnitedStar`, `SolarSystem`, `applyIgnitedStar`,
+spectral classification by real mass), and `useGameState.ts`'s
+`currentSystem` / `igniteCurrentSystem(ignitedStar)` — and explicitly
+deferred `lib/stellarForgePhysics.ts` and `StellarForgeWindow.tsx` to this
+plan. It also owns and will build `CreationWindow.tsx` (the tab container)
+and the `ChamberHost.tsx` registration once this plan's files exist — **this
+plan does not create or touch either of those**. Consequently:
+- `IgnitedStar` is imported from `../lib/solarSystem`, not redeclared here
+  (Task 6).
+- There is no separate `forgeLocked`/`forgeIgnitedStar` state — the chamber
+  reads `currentSystem.star` (locked once non-null) and calls the existing
+  `igniteCurrentSystem` action directly (Task 9).
+- A target-mass goal is still wanted (confirmed) but doesn't exist in the
+  built system (`applyIgnitedStar` classifies reactively, after the fact) —
+  this plan adds a minimal `targetMassKg` field to `SolarSystem` and a
+  `rerollForgeTarget()` action as new Task 7/8, additive to the concurrent
+  effort's files, not a restructure of them.
 
 **Tech Stack:** React, TypeScript, Canvas 2D, Zustand (`useGameState`),
-Radix/shadcn `Tabs` + `AlertDialog`, Vitest (newly added — this repo has no
-test runner yet).
+Radix/shadcn `AlertDialog`, Vitest (newly added — this repo has no test
+runner yet).
 
 **Spec:** `docs/superpowers/specs/2026-08-20-stellar-forge-design.md`
 
@@ -34,17 +53,18 @@ test runner yet).
   only game-balance scale factors (`GRAVITY_SCALE`, `MAX_ACCEL_PER_PAIR`,
   thresholds, etc.) are tunable placeholders.
 - Ignition is gated purely on `coreTemperatureK` crossing
-  `IGNITION_THRESHOLD_K` — never on hitting a target mass. Target mass is
-  display-only in this plan (the roll/consumption logic is a separate,
-  not-yet-written spec).
-- The Forge does not compute energy output. It only produces an
-  `IgnitedStar { finalMassKg, composition, coreTemperatureK }` snapshot on
-  ignition.
+  `IGNITION_THRESHOLD_K` — never on hitting the target mass. The target is
+  display-only guidance; `applyIgnitedStar` (already built) classifies
+  whatever `finalMassKg` is actually reached, not the target.
+- The Forge does not compute energy output or a spectral class itself. It
+  only produces an `IgnitedStar { finalMassKg, composition, coreTemperatureK
+  }` snapshot (type owned by `lib/solarSystem.ts`) and hands it to
+  `igniteCurrentSystem`.
 - In-canvas atom physics state (positions/velocities) is **not** persisted
   across reloads, matching the existing Reaction/Fusion Chamber convention.
-  Only the ignition outcome (`forgeLocked`, `forgeIgnitedStar`) and the
-  displayed `forgeTargetMassKg` persist via the existing zustand `persist`
-  store.
+  Persistence of the ignition outcome and target mass is already covered by
+  `currentSystem` in the existing zustand `persist` store — this plan adds
+  nothing new to persist beyond the `targetMassKg` field on `SolarSystem`.
 
 ---
 
@@ -675,15 +695,20 @@ git commit -m "feat: add Stellar Forge temperature and ignition thresholds"
 - Modify: `artifacts/genesis/src/lib/stellarForgePhysics.test.ts`
 
 **Interfaces:**
-- Consumes: `ForgeAtom` (Task 3).
-- Produces: `IgnitedStar`, `snapshotIgnition(atoms, coreTemperatureK): IgnitedStar` — consumed by Task 7 (`useGameState.igniteForgeStar`) and Task 8 (the component, on the ignition frame).
+- Consumes: `ForgeAtom` (Task 3), `IgnitedStar` from `../lib/solarSystem`
+  (already built by the concurrent tier3-solar-system effort — see the
+  plan header's Amendment; its shape is `{ finalMassKg, composition,
+  coreTemperatureK }`, exactly this spec's contract).
+- Produces: `snapshotIgnition(atoms, coreTemperatureK): IgnitedStar` —
+  consumed by Task 9 (the component, on the ignition frame, feeding
+  `igniteCurrentSystem`).
 
-- [ ] **Step 1: Add the failing tests**
+- [ ] **Step 1: Add the failing test**
 
 Append to `artifacts/genesis/src/lib/stellarForgePhysics.test.ts`:
 
 ```ts
-import { snapshotIgnition, rerollTargetMassKg, MIN_TARGET_MASS_KG, MAX_TARGET_MASS_KG } from "./stellarForgePhysics";
+import { snapshotIgnition } from "./stellarForgePhysics";
 
 describe("snapshotIgnition", () => {
   it("sums atom masses and records all-hydrogen composition", () => {
@@ -698,39 +723,30 @@ describe("snapshotIgnition", () => {
     expect(star.coreTemperatureK).toBe(12_000_000);
   });
 });
-
-describe("rerollTargetMassKg", () => {
-  it("returns a value within the placeholder mass range", () => {
-    for (let i = 0; i < 20; i++) {
-      const mass = rerollTargetMassKg();
-      expect(mass).toBeGreaterThanOrEqual(MIN_TARGET_MASS_KG);
-      expect(mass).toBeLessThan(MAX_TARGET_MASS_KG);
-    }
-  });
-});
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [ ] **Step 2: Run test to verify it fails**
 
 Run: `cd artifacts/genesis && pnpm test src/lib/stellarForgePhysics.test.ts`
-Expected: FAIL — `snapshotIgnition`/`IgnitedStar`/`rerollTargetMassKg` don't exist yet.
+Expected: FAIL — `snapshotIgnition` doesn't exist yet.
 
 - [ ] **Step 3: Implement**
 
-Append to `artifacts/genesis/src/lib/stellarForgePhysics.ts`:
+Append to `artifacts/genesis/src/lib/stellarForgePhysics.ts`. Add the import
+at the top of the file, alongside the existing `atomPhysics` import:
+
+```ts
+import type { IgnitedStar } from "./solarSystem";
+```
+
+Then append:
 
 ```ts
 // ---------------------------------------------------------------------------
-// IGNITION SNAPSHOT — the handoff to the (separate, not-yet-written)
-// system-generation/output spec. The Forge only reports what it made; it
-// does not compute energy output or a stellar class itself.
+// IGNITION SNAPSHOT — the handoff to lib/solarSystem.ts's
+// igniteCurrentSystem (already built). The Forge only reports what it made;
+// it does not compute energy output or a stellar class itself.
 // ---------------------------------------------------------------------------
-export interface IgnitedStar {
-  finalMassKg: number;
-  composition: { element: string; fraction: number }[];
-  coreTemperatureK: number;
-}
-
 export function snapshotIgnition(atoms: ForgeAtom[], coreTemperatureK: number): IgnitedStar {
   const finalMassKg = atoms.reduce((sum, a) => sum + a.mass, 0);
   return {
@@ -739,48 +755,142 @@ export function snapshotIgnition(atoms: ForgeAtom[], coreTemperatureK: number): 
     coreTemperatureK,
   };
 }
-
-// ---------------------------------------------------------------------------
-// TARGET MASS ROLL — PLACEHOLDER. The real roll (tied to system generation's
-// planet-count/spectral-class table) belongs to a separate, not-yet-written
-// spec. This is a stand-in so "New Star" has something to display and call
-// in the meantime — swap the body out, not every call site, once that spec
-// exists.
-// ---------------------------------------------------------------------------
-export const MIN_TARGET_MASS_KG = 5e29; // tunable placeholder
-export const MAX_TARGET_MASS_KG = 4.5e30; // tunable placeholder
-
-export function rerollTargetMassKg(): number {
-  return MIN_TARGET_MASS_KG + Math.random() * (MAX_TARGET_MASS_KG - MIN_TARGET_MASS_KG);
-}
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [ ] **Step 4: Run test to verify it passes**
 
 Run: `cd artifacts/genesis && pnpm test src/lib/stellarForgePhysics.test.ts`
-Expected: PASS, 18 tests (16 from Tasks 3-5 + 2 new).
+Expected: PASS, 17 tests (16 from Tasks 3-5 + 1 new).
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add artifacts/genesis/src/lib/stellarForgePhysics.ts artifacts/genesis/src/lib/stellarForgePhysics.test.ts
-git commit -m "feat: add Stellar Forge ignition snapshot and target mass reroll"
+git commit -m "feat: add Stellar Forge ignition snapshot"
 ```
 
 ---
 
-### Task 7: `useGameState.ts` — forge lock state and actions
+### Task 7: `solarSystem.ts` — target mass roll on `SolarSystem`
+
+**Files:**
+- Modify: `artifacts/genesis/src/lib/solarSystem.ts`
+- Test: `artifacts/genesis/src/lib/solarSystem.test.ts` (new — no test file
+  exists for this module yet)
+
+**Interfaces:**
+- Consumes: nothing new.
+- Produces: `MIN_TARGET_MASS_KG`, `MAX_TARGET_MASS_KG`,
+  `rollTargetMassKg(): number`, and a new `SolarSystem.targetMassKg: number`
+  field, set by `createSolarSystem`. Consumed by Task 8
+  (`rerollForgeTarget`) and Task 9 (the component's target display).
+
+This is an additive change to a file the concurrent tier3-solar-system
+effort also touches — it adds one field and one function, doesn't rename or
+remove anything that effort's own tasks rely on (`IgnitedStar`,
+`applyIgnitedStar`, `SpectralClass`, etc. are untouched).
+
+- [ ] **Step 1: Write the failing tests**
+
+Create `artifacts/genesis/src/lib/solarSystem.test.ts`:
+
+```ts
+import { describe, it, expect } from "vitest";
+import { createSolarSystem, rollTargetMassKg, MIN_TARGET_MASS_KG, MAX_TARGET_MASS_KG } from "./solarSystem";
+
+describe("rollTargetMassKg", () => {
+  it("returns a value within the placeholder mass range", () => {
+    for (let i = 0; i < 20; i++) {
+      const mass = rollTargetMassKg();
+      expect(mass).toBeGreaterThanOrEqual(MIN_TARGET_MASS_KG);
+      expect(mass).toBeLessThan(MAX_TARGET_MASS_KG);
+    }
+  });
+});
+
+describe("createSolarSystem", () => {
+  it("rolls a target mass within range for a new system", () => {
+    const system = createSolarSystem("system-1", 0);
+    expect(system.targetMassKg).toBeGreaterThanOrEqual(MIN_TARGET_MASS_KG);
+    expect(system.targetMassKg).toBeLessThan(MAX_TARGET_MASS_KG);
+  });
+});
+```
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `cd artifacts/genesis && pnpm test src/lib/solarSystem.test.ts`
+Expected: FAIL — `rollTargetMassKg`/`MIN_TARGET_MASS_KG`/`MAX_TARGET_MASS_KG` don't exist, and `targetMassKg` is not on the returned system.
+
+- [ ] **Step 3: Implement**
+
+In `artifacts/genesis/src/lib/solarSystem.ts`, add to the `SolarSystem` interface (after `star: IgnitedStar | null;`):
+
+```ts
+  /** Display-only goal for the Stellar Forge — rolled at system creation, re-rolled by "New Star". Ignition is gated on core temperature, never on hitting this. */
+  targetMassKg: number;
+```
+
+Add near the top of the file, alongside the other exported constants (after `SOLAR_MASS_KG`):
+
+```ts
+// ---------------------------------------------------------------------------
+// TARGET MASS ROLL — a display-only goal shown by the Stellar Forge. Ignition
+// itself is gated purely on core temperature (see
+// docs/superpowers/specs/2026-08-20-stellar-forge-design.md); this just gives
+// the player something to aim for.
+// ---------------------------------------------------------------------------
+export const MIN_TARGET_MASS_KG = 5e29; // tunable placeholder
+export const MAX_TARGET_MASS_KG = 4.5e30; // tunable placeholder
+
+export function rollTargetMassKg(): number {
+  return MIN_TARGET_MASS_KG + Math.random() * (MAX_TARGET_MASS_KG - MIN_TARGET_MASS_KG);
+}
+```
+
+Update `createSolarSystem` to roll it in:
+
+```ts
+export function createSolarSystem(id: string, now: number): SolarSystem {
+  return {
+    id,
+    star: null,
+    spectralClass: null,
+    requiredPlanets: 0,
+    planets: [],
+    smallBodies: [],
+    startedAt: now,
+    targetMassKg: rollTargetMassKg(),
+  };
+}
+```
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `cd artifacts/genesis && pnpm test src/lib/solarSystem.test.ts`
+Expected: PASS, 2 tests.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add artifacts/genesis/src/lib/solarSystem.ts artifacts/genesis/src/lib/solarSystem.test.ts
+git commit -m "feat: add target mass roll to SolarSystem"
+```
+
+---
+
+### Task 8: `useGameState.ts` — reroll the Forge target
 
 **Files:**
 - Modify: `artifacts/genesis/src/hooks/useGameState.ts`
 - Test: `artifacts/genesis/src/hooks/useGameState.forge.test.ts` (new)
 
 **Interfaces:**
-- Consumes: `IgnitedStar` and `MIN_TARGET_MASS_KG` from `../lib/stellarForgePhysics` (Task 6).
-- Produces: `GameState.forgeLocked: boolean`, `GameState.forgeTargetMassKg:
-  number`, `GameState.forgeIgnitedStar: IgnitedStar | null`,
-  `igniteForgeStar(star: IgnitedStar): void`, `resetForgeStar(newTargetMassKg:
-  number): void` — consumed by Task 8 (`StellarForgeWindow.tsx`).
+- Consumes: `rollTargetMassKg` from `../lib/solarSystem` (Task 7). The
+  chamber-lock/ignition path itself needs nothing new here —
+  `currentSystem.star` and `igniteCurrentSystem` already exist.
+- Produces: `rerollForgeTarget(): void` — consumed by Task 9
+  (`StellarForgeWindow.tsx`'s "New Star" confirm handler).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -789,34 +899,31 @@ Create `artifacts/genesis/src/hooks/useGameState.forge.test.ts`:
 ```ts
 import { describe, it, expect, beforeEach } from "vitest";
 import { useGameState } from "./useGameState";
+import { MIN_TARGET_MASS_KG, MAX_TARGET_MASS_KG } from "../lib/solarSystem";
 
-describe("Stellar Forge state", () => {
+describe("rerollForgeTarget", () => {
   beforeEach(() => {
     useGameState.getState().resetSave();
   });
 
-  it("starts unlocked with no ignited star", () => {
-    const state = useGameState.getState();
-    expect(state.forgeLocked).toBe(false);
-    expect(state.forgeIgnitedStar).toBe(null);
+  it("changes the current system's target mass, within range", () => {
+    const before = useGameState.getState().currentSystem.targetMassKg;
+    useGameState.getState().rerollForgeTarget();
+    const after = useGameState.getState().currentSystem.targetMassKg;
+    expect(after).toBeGreaterThanOrEqual(MIN_TARGET_MASS_KG);
+    expect(after).toBeLessThan(MAX_TARGET_MASS_KG);
+    // Not a strict inequality check against `before` — a reroll landing on
+    // the same value by chance is valid; this just confirms the action runs
+    // and produces an in-range value.
   });
 
-  it("igniteForgeStar locks the chamber and stores the snapshot", () => {
-    const star = { finalMassKg: 5e-27, composition: [{ element: "H", fraction: 1 }], coreTemperatureK: 12_000_000 };
-    useGameState.getState().igniteForgeStar(star);
-    const state = useGameState.getState();
-    expect(state.forgeLocked).toBe(true);
-    expect(state.forgeIgnitedStar).toEqual(star);
-  });
-
-  it("resetForgeStar unlocks the chamber, clears the star, and sets a new target mass", () => {
-    const star = { finalMassKg: 5e-27, composition: [{ element: "H", fraction: 1 }], coreTemperatureK: 12_000_000 };
-    useGameState.getState().igniteForgeStar(star);
-    useGameState.getState().resetForgeStar(9.99e29);
-    const state = useGameState.getState();
-    expect(state.forgeLocked).toBe(false);
-    expect(state.forgeIgnitedStar).toBe(null);
-    expect(state.forgeTargetMassKg).toBe(9.99e29);
+  it("is a no-op once the current system's star has ignited", () => {
+    useGameState.setState((state) => ({
+      currentSystem: { ...state.currentSystem, star: { finalMassKg: 1, composition: [], coreTemperatureK: 1e7 } },
+    }));
+    const before = useGameState.getState().currentSystem.targetMassKg;
+    useGameState.getState().rerollForgeTarget();
+    expect(useGameState.getState().currentSystem.targetMassKg).toBe(before);
   });
 });
 ```
@@ -824,90 +931,80 @@ describe("Stellar Forge state", () => {
 - [ ] **Step 2: Run tests to verify they fail**
 
 Run: `cd artifacts/genesis && pnpm test src/hooks/useGameState.forge.test.ts`
-Expected: FAIL — `forgeLocked`/`igniteForgeStar`/`resetForgeStar` don't exist yet.
+Expected: FAIL — `rerollForgeTarget` doesn't exist yet.
 
 - [ ] **Step 3: Implement**
 
-In `artifacts/genesis/src/hooks/useGameState.ts`, add the import at the top alongside the other lib imports:
+In `artifacts/genesis/src/hooks/useGameState.ts`, the existing import from
+`../lib/solarSystem` (line 11) is:
 
 ```ts
-import type { IgnitedStar } from "../lib/stellarForgePhysics";
-import { MIN_TARGET_MASS_KG } from "../lib/stellarForgePhysics";
+import { createSolarSystem, applyIgnitedStar, isSystemComplete, stageForMass, MAX_PLANET_MASS_JUPITER, type SolarSystem, type IgnitedStar } from "../lib/solarSystem";
 ```
 
-Add to the `GameState` interface (after the `fusionElementCounts` field):
+Add `rollTargetMassKg` to that same import list (do not add a second import
+line for this module):
 
 ```ts
-  // Stellar Forge (Tier 3) — see lib/stellarForgePhysics.ts. In-canvas atom
-  // positions are never persisted (matches Reaction/Fusion Chamber
-  // convention); only the ignition outcome and displayed target persist.
-  forgeLocked: boolean;
-  forgeTargetMassKg: number;
-  forgeIgnitedStar: IgnitedStar | null;
-
-  igniteForgeStar: (star: IgnitedStar) => void;
-  resetForgeStar: (newTargetMassKg: number) => void;
+import { createSolarSystem, applyIgnitedStar, isSystemComplete, stageForMass, MAX_PLANET_MASS_JUPITER, rollTargetMassKg, type SolarSystem, type IgnitedStar } from "../lib/solarSystem";
 ```
 
-Add to `initialState` (after `fusionElementCounts: {},`):
+Add to the `GameState` interface, near `igniteCurrentSystem`:
 
 ```ts
-  forgeLocked: false,
-  // Placeholder starting target until the system-generation spec owns the
-  // real roll — see rerollTargetMassKg() in lib/stellarForgePhysics.ts.
-  forgeTargetMassKg: MIN_TARGET_MASS_KG,
-  forgeIgnitedStar: null,
+  rerollForgeTarget: () => void;
 ```
 
-Add the two actions inside the store body, alongside `discoverFusionElement`:
+Add the action inside the store body, alongside `igniteCurrentSystem`:
 
 ```ts
-      igniteForgeStar: (star: IgnitedStar) => {
-        set({ forgeLocked: true, forgeIgnitedStar: star });
-      },
-
-      resetForgeStar: (newTargetMassKg: number) => {
-        set({ forgeLocked: false, forgeIgnitedStar: null, forgeTargetMassKg: newTargetMassKg });
+      rerollForgeTarget: () => {
+        set((state) => {
+          if (state.currentSystem.star !== null) return state; // already ignited — nothing to reroll
+          return { currentSystem: { ...state.currentSystem, targetMassKg: rollTargetMassKg() } };
+        });
       },
 ```
 
 - [ ] **Step 4: Run tests to verify they pass**
 
 Run: `cd artifacts/genesis && pnpm test src/hooks/useGameState.forge.test.ts`
-Expected: PASS, 3 tests.
+Expected: PASS, 2 tests.
 
 - [ ] **Step 5: Run the full test suite to confirm nothing else broke**
 
 Run: `cd artifacts/genesis && pnpm test`
-Expected: PASS, all 24 tests (3 in `atomPhysics.test.ts` from Task 2, 18 in `stellarForgePhysics.test.ts` from Tasks 3-6, 3 in `useGameState.forge.test.ts` from this task).
+Expected: PASS, all 24 tests (3 in `atomPhysics.test.ts` from Task 2, 17 in `stellarForgePhysics.test.ts` from Tasks 3-6, 2 in `solarSystem.test.ts` from Task 7, 2 in `useGameState.forge.test.ts` from this task).
 
 - [ ] **Step 6: Commit**
 
 ```bash
 git add artifacts/genesis/src/hooks/useGameState.ts artifacts/genesis/src/hooks/useGameState.forge.test.ts
-git commit -m "feat: add Stellar Forge lock state to useGameState"
+git commit -m "feat: add Stellar Forge target reroll action"
 ```
 
 ---
 
-### Task 8: `StellarForgeWindow.tsx` — the chamber component
+### Task 9: `StellarForgeWindow.tsx` — the chamber component
 
 **Files:**
 - Create: `artifacts/genesis/src/components/StellarForgeWindow.tsx`
 
 **Interfaces:**
 - Consumes: everything from `lib/stellarForgePhysics.ts` (Tasks 3-6),
-  `useGameState`'s `forgeLocked`/`forgeTargetMassKg`/`forgeIgnitedStar`/
-  `igniteForgeStar`/`resetForgeStar` (Task 7), `onSpawnAtom` from
-  `../lib/atomSpawner` (existing), `AlertDialog*` from
-  `@/components/ui/alert-dialog` (existing), `Button` from
-  `@/components/ui/button` (existing).
-- Produces: `StellarForgeWindow` component — consumed by Task 9
-  (`CreationWindow.tsx`).
+  `useGameState`'s existing `currentSystem`/`igniteCurrentSystem` plus
+  Task 8's `rerollForgeTarget`, `onSpawnAtom` from `../lib/atomSpawner`
+  (existing), `AlertDialog*` from `@/components/ui/alert-dialog`
+  (existing), `Button` from `@/components/ui/button` (existing).
+- Produces: `StellarForgeWindow` component. **Not** consumed by anything in
+  this plan — the concurrent tier3-solar-system effort's own Task 6 imports
+  it into `CreationWindow.tsx` once this file exists (see that plan's
+  Amendment/precondition note). This plan does not create
+  `CreationWindow.tsx` or touch `ChamberHost.tsx`.
 
 No automated test for this task (Canvas/rAF component, matching how
 `FusionWindow.tsx`/`ReactionWindow.tsx` have no tests today) — verified
-manually in Task 11.
+manually in Task 10.
 
 - [ ] **Step 1: Implement**
 
@@ -927,7 +1024,6 @@ import {
   hasIgnited,
   snapshotIgnition,
   makeForgeAtom,
-  rerollTargetMassKg,
   FORGE_ATOM_RADIUS,
   type ForgeAtom,
 } from "../lib/stellarForgePhysics";
@@ -965,13 +1061,12 @@ function randomSpawnPoint(hw: number, hh: number): { x: number; y: number } {
 
 export function StellarForgeWindow() {
   const mountRef = useRef<HTMLDivElement>(null);
-  const forgeLocked = useGameState(s => s.forgeLocked);
-  const forgeTargetMassKg = useGameState(s => s.forgeTargetMassKg);
-  const forgeIgnitedStar = useGameState(s => s.forgeIgnitedStar);
-  const igniteForgeStar = useGameState(s => s.igniteForgeStar);
-  const resetForgeStar = useGameState(s => s.resetForgeStar);
-  const igniteForgeStarRef = useRef(igniteForgeStar);
-  igniteForgeStarRef.current = igniteForgeStar;
+  const star = useGameState(s => s.currentSystem.star);
+  const targetMassKg = useGameState(s => s.currentSystem.targetMassKg);
+  const igniteCurrentSystem = useGameState(s => s.igniteCurrentSystem);
+  const rerollForgeTarget = useGameState(s => s.rerollForgeTarget);
+  const igniteCurrentSystemRef = useRef(igniteCurrentSystem);
+  igniteCurrentSystemRef.current = igniteCurrentSystem;
 
   const atomsRef = useRef<ForgeAtom[]>([]);
   const heatPoolJRef = useRef(0);
@@ -979,6 +1074,7 @@ export function StellarForgeWindow() {
   const halfHRef = useRef(190);
   const rafRef = useRef(0);
   const prevTRef = useRef(0);
+  const forgeLocked = star !== null;
   const lockedRef = useRef(forgeLocked);
   lockedRef.current = forgeLocked;
   const [displayTempK, setDisplayTempK] = useState(0);
@@ -1058,8 +1154,8 @@ export function StellarForgeWindow() {
         }
 
         if (atoms.length > 0 && hasIgnited(coreTemperatureK)) {
-          const star = snapshotIgnition(atoms, coreTemperatureK);
-          igniteForgeStarRef.current(star);
+          const ignitedStar = snapshotIgnition(atoms, coreTemperatureK);
+          igniteCurrentSystemRef.current(ignitedStar);
         }
       }
 
@@ -1116,8 +1212,8 @@ export function StellarForgeWindow() {
     atomsRef.current = [];
     heatPoolJRef.current = 0;
     setDisplayTempK(0);
-    resetForgeStar(rerollTargetMassKg());
-  }, [resetForgeStar]);
+    rerollForgeTarget();
+  }, [rerollForgeTarget]);
 
   return (
     <div className="flex flex-col gap-2" style={{ width: WINDOW_WIDTH }}>
@@ -1136,27 +1232,33 @@ export function StellarForgeWindow() {
       <div className="flex items-center justify-between gap-2 px-1" data-testid="stellar-forge-status">
         <div className="font-mono text-xs text-muted-foreground">
           {forgeLocked
-            ? `IGNITED — ${forgeIgnitedStar?.coreTemperatureK.toExponential(2)} K`
-            : `Core: ${displayTempK.toExponential(2)} K · Target: ${forgeTargetMassKg.toExponential(2)} kg`}
+            ? `IGNITED — ${star?.coreTemperatureK.toExponential(2)} K`
+            : `Core: ${displayTempK.toExponential(2)} K · Target: ${targetMassKg.toExponential(2)} kg`}
         </div>
 
-        <AlertDialog>
-          <AlertDialogTrigger asChild>
-            <Button variant="outline" size="sm" data-testid="button-new-star">New Star</Button>
-          </AlertDialogTrigger>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Start a new star?</AlertDialogTitle>
-              <AlertDialogDescription>
-                This will discard the current star and reroll new system requirements.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction onClick={handleConfirmNewStar}>Confirm</AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        {/* Pre-ignition only. Once a star exists it's locked into the current
+            system's planet-building flow (owned by Planetary Accretion) —
+            tossing an already-ignited star out is a bigger, separate
+            feature, not in scope here. */}
+        {!forgeLocked && (
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button variant="outline" size="sm" data-testid="button-new-star">New Star</Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Start a new star?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  This will discard the current star and reroll new system requirements.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction onClick={handleConfirmNewStar}>Confirm</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        )}
       </div>
     </div>
   );
@@ -1177,139 +1279,61 @@ git commit -m "feat: add StellarForgeWindow chamber component"
 
 ---
 
-### Task 9: `CreationWindow.tsx` — tabbed container (Stellar Forge + Planets stub)
-
-**Files:**
-- Create: `artifacts/genesis/src/components/CreationWindow.tsx`
-
-**Interfaces:**
-- Consumes: `StellarForgeWindow` (Task 8), `Tabs`/`TabsList`/`TabsTrigger`/`TabsContent` from `@/components/ui/tabs` (existing).
-- Produces: `CreationWindow` component — consumed by Task 10 (`ChamberHost.tsx`).
-
-- [ ] **Step 1: Implement**
-
-Create `artifacts/genesis/src/components/CreationWindow.tsx`:
-
-```tsx
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { StellarForgeWindow } from "./StellarForgeWindow";
-
-/**
- * Tier 3's active chamber. Two tabs: Stellar Forge (build/ignite a star,
- * lib/stellarForgePhysics.ts) and Planets (Planetary Accretion — out of
- * scope for this plan, see docs/superpowers/specs/2026-08-20-tier3-tier4-design.md).
- */
-export function CreationWindow() {
-  return (
-    <Tabs defaultValue="stellar-forge" className="flex flex-col gap-2">
-      <TabsList>
-        <TabsTrigger value="stellar-forge" data-testid="tab-stellar-forge">Stellar Forge</TabsTrigger>
-        <TabsTrigger value="planets" data-testid="tab-planets">Planets</TabsTrigger>
-      </TabsList>
-      <TabsContent value="stellar-forge">
-        <StellarForgeWindow />
-      </TabsContent>
-      <TabsContent value="planets">
-        <div
-          className="flex items-center justify-center text-sm text-muted-foreground border border-dashed border-white/10 rounded-xl"
-          style={{ width: 560, height: 380 }}
-          data-testid="planets-placeholder"
-        >
-          Planetary Accretion — coming soon
-        </div>
-      </TabsContent>
-    </Tabs>
-  );
-}
-```
-
-- [ ] **Step 2: Typecheck**
-
-Run: `cd artifacts/genesis && pnpm typecheck`
-Expected: no new errors from this file.
-
-- [ ] **Step 3: Commit**
-
-```bash
-git add artifacts/genesis/src/components/CreationWindow.tsx
-git commit -m "feat: add CreationWindow with Stellar Forge and Planets tabs"
-```
-
----
-
-### Task 10: `ChamberHost.tsx` — register the Creation Window
-
-**Files:**
-- Modify: `artifacts/genesis/src/components/ChamberHost.tsx:1-14`
-
-**Interfaces:**
-- Consumes: `CreationWindow` (Task 9).
-- Produces: `"solar-creation"` now resolves to a real component in
-  `CHAMBER_COMPONENTS`, so Tier 3 renders it once unlocked.
-
-- [ ] **Step 1: Register the chamber**
-
-In `artifacts/genesis/src/components/ChamberHost.tsx`, add the import:
-
-```ts
-import { CreationWindow } from "./CreationWindow";
-```
-
-And add the entry to `CHAMBER_COMPONENTS`:
-
-```ts
-const CHAMBER_COMPONENTS: Record<string, ComponentType> = {
-  reaction: ReactionWindow,
-  fusion: FusionWindow,
-  "solar-creation": CreationWindow,
-};
-```
-
-- [ ] **Step 2: Typecheck**
-
-Run: `cd artifacts/genesis && pnpm typecheck`
-Expected: PASS, no errors.
-
-- [ ] **Step 3: Commit**
-
-```bash
-git add artifacts/genesis/src/components/ChamberHost.tsx
-git commit -m "feat: register Creation Window chamber for Tier 3"
-```
-
----
-
-### Task 11: Manual playtest and tuning pass
+### Task 10: Manual playtest and tuning pass
 
 **Files:**
 - Modify (if tuning needed): `artifacts/genesis/src/lib/stellarForgePhysics.ts`
 
 No new automated tests — this task exercises the real browser behavior the
 unit tests can't reach (visual glow ramp, actual time-to-ignition feel,
-click-to-spawn responsiveness).
+click-to-spawn responsiveness). `CreationWindow.tsx`/`ChamberHost.tsx`
+wiring is owned by the concurrent tier3-solar-system effort and may not
+exist yet, so this task verifies `StellarForgeWindow` via a **temporary,
+uncommitted** local mount rather than waiting on that.
 
 - [ ] **Step 1: Run the full test suite once more**
 
 Run: `cd artifacts/genesis && pnpm test && pnpm typecheck`
 Expected: PASS.
 
-- [ ] **Step 2: Start the dev server and reach Tier 3**
+- [ ] **Step 2: Temporarily mount the component for visual testing**
+
+Check first whether `CreationWindow.tsx` already exists (the concurrent
+effort may have landed it by now):
+
+Run: `ls artifacts/genesis/src/components/CreationWindow.tsx`
+
+If it exists and is already wired into `ChamberHost.tsx`, skip straight to
+Step 3 — jump to Tier 3 via the existing debug panel (top-right bug icon,
+already built — `DebugPanel.tsx` / `debugSetTier`) and the real tabs will
+show it.
+
+If it does **not** exist yet, temporarily edit
+`artifacts/genesis/src/components/ChamberHost.tsx` to register
+`StellarForgeWindow` directly under the existing `"solar-creation"` chamber
+id, just for this manual check:
+
+```ts
+import { StellarForgeWindow } from "./StellarForgeWindow";
+// ...
+const CHAMBER_COMPONENTS: Record<string, ComponentType> = {
+  reaction: ReactionWindow,
+  fusion: FusionWindow,
+  "solar-creation": StellarForgeWindow, // TEMPORARY — revert before finishing this task
+};
+```
+
+- [ ] **Step 3: Start the dev server and reach Tier 3**
 
 Use the `run` skill (or `cd artifacts/genesis && pnpm dev`) to launch the
-app. Since Tier 3 unlocks via the existing Fusion Chamber "self-sustaining"
-condition, the fastest path to it during this manual pass is to temporarily
-lower `lifetimeEnergyReq`/sustain thresholds or directly set `tier: 3` via
-the browser devtools console (`useGameState.setState({ tier: 3 })` if the
-store is exposed, or add a temporary `resetSave`-adjacent debug hook) — do
-**not** commit any temporary debug shortcut used only to reach Tier 3 for
-this manual check.
+app. Click the debug panel's bug icon (top-right) and select Tier 3 —
+`debugSetTier(3)` is already built for exactly this, no need to fake it via
+devtools console or lower energy thresholds.
 
-- [ ] **Step 3: Verify the Stellar Forge tab**
+- [ ] **Step 4: Verify the Stellar Forge chamber**
 
-In the Creation Window, confirm:
-- "Stellar Forge" and "Planets" tabs both render; Planets shows the
-  placeholder text.
-- Clicking inside the Stellar Forge canvas spawns atoms.
+Confirm:
+- Clicking inside the canvas spawns atoms.
 - Atoms visibly drift toward the center over time (central pull) and pull
   toward each other at close range (pairwise gravity), without ever fully
   overlapping past a small amount.
@@ -1318,11 +1342,20 @@ In the Creation Window, confirm:
 - Continuing to add atoms eventually crosses the ignition threshold: the
   canvas locks (status text shows "IGNITED"), atoms stop moving, and
   clicking the canvas no longer spawns new atoms.
-- Clicking "New Star" while a star exists shows the confirm dialog;
-  confirming clears the canvas, re-enables spawning, and shows a new target
-  mass.
+- Clicking "New Star" before ignition shows the confirm dialog; confirming
+  clears the canvas and shows a new target mass. The button is hidden once
+  a star has ignited.
 
-- [ ] **Step 4: Tune constants if the feel is off**
+- [ ] **Step 5: Revert the temporary `ChamberHost.tsx` edit, if made**
+
+Run: `cd /home/mayank/idle_atoms && git diff --stat artifacts/genesis/src/components/ChamberHost.tsx`
+
+If Step 2 modified this file, revert it — it's not this plan's file to
+change:
+
+Run: `git checkout -- artifacts/genesis/src/components/ChamberHost.tsx`
+
+- [ ] **Step 6: Tune constants if the feel is off**
 
 If ignition happens too fast/slow, or the glow ramp is invisible/abrupt,
 adjust the tunable constants in `lib/stellarForgePhysics.ts`
@@ -1335,7 +1368,7 @@ exact values derived from some of these constants (e.g. the
 expected values in the same commit if a tuned constant changes a test's
 expected output.
 
-- [ ] **Step 5: Commit any tuning changes**
+- [ ] **Step 7: Commit any tuning changes**
 
 ```bash
 git add artifacts/genesis/src/lib/stellarForgePhysics.ts artifacts/genesis/src/lib/stellarForgePhysics.test.ts

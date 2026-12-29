@@ -1,7 +1,6 @@
 import { useGameState } from "../hooks/useGameState";
-import { calculateCosmicDust, DUST_ENERGY_DIVISOR } from "../lib/gameLogic";
+import { isSupermassive, stardustFromBlackHoleMass, SUPERMASSIVE_THRESHOLD_KG } from "../lib/blackHole";
 import { formatNumber } from "../lib/formatNumber";
-import { formatEnergy } from "../lib/energyUnits";
 import { motion } from "framer-motion";
 import { useState } from "react";
 
@@ -9,10 +8,8 @@ export function PrestigePanel() {
   const state = useGameState();
   const [confirmOpen, setConfirmOpen] = useState(false);
 
-  const potentialDust = calculateCosmicDust(state.lifetimeEnergy);
-  // Placeholder gate: max tier is now 4 (Galactic/Black Hole Chamber). Once
-  // the black hole mechanic exists this should check isSupermassive instead.
-  const isEligible = state.tier >= 4;
+  const potentialDust = stardustFromBlackHoleMass(state.blackHole.massKg);
+  const isEligible = state.tier >= 4 && isSupermassive(state.blackHole);
   const canPrestige = isEligible && potentialDust >= 1;
 
   const handlePrestige = () => {
@@ -51,12 +48,12 @@ export function PrestigePanel() {
 
         {!isEligible ? (
           <p className="text-xs text-muted-foreground text-center font-mono">
-            Requires Tier 4 (Galactic)<br/>Current: Tier {state.tier}
+            Requires a supermassive black hole.<br/>
+            Current: {state.blackHole.massKg.toExponential(2)} kg / {SUPERMASSIVE_THRESHOLD_KG.toExponential(2)} kg
           </p>
         ) : !canPrestige ? (
           <p className="text-xs text-muted-foreground text-center font-mono">
-            Requires at least 1 Cosmic Dust potential.<br/>
-            (Reach {formatEnergy(DUST_ENERGY_DIVISOR)} lifetime energy)
+            Requires at least 1 Cosmic Dust potential.
           </p>
         ) : confirmOpen ? (
           <div className="flex flex-col gap-3 w-full max-w-xs">

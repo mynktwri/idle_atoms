@@ -39,6 +39,15 @@ export function ResourceBar() {
             </div>
           )}
 
+          {state.capturedFe > 0 && (
+            <div className="flex flex-col items-end mt-2">
+              <span className="text-xs font-mono text-muted-foreground uppercase">Captured Fe</span>
+              <span className="text-lg font-mono font-semibold text-secondary drop-shadow-[0_0_5px_rgba(0,191,255,0.4)]">
+                {formatNumber(state.capturedFe)}
+              </span>
+            </div>
+          )}
+
           {state.stardust > 0 && (
             <div className="flex flex-col items-end mt-2">
               <span className="text-xs font-mono text-accent uppercase">Cosmic Dust</span>

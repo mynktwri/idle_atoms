@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
-import { getBuildingCost, computeRates, calculateCosmicDust } from "../lib/gameLogic";
+import { getBuildingCost, computeRates } from "../lib/gameLogic";
 import { UPGRADES } from "../config/upgrades";
 import { TIERS } from "../config/tiers";
 import {
@@ -9,6 +9,11 @@ import {
   FUSION_SUSTAIN_REQUIRED_SECONDS,
 } from "../lib/fusionChain";
 import { createSolarSystem, applyIgnitedStar, isSystemComplete, stageForMass, MAX_PLANET_MASS_JUPITER, rollTargetMassKg, type SolarSystem, type IgnitedStar } from "../lib/solarSystem";
+import {
+  createBlackHole, feedEnergy, feedSystem, tickBlackHoleDecay, isSupermassive,
+  stardustFromBlackHoleMass, tickUniverseMass as tickUniverseMassLedger, isBigBangTriggered,
+  FEED_ENERGY_COST_EV, type BlackHole, type PrestigedBlackHoleEntry,
+} from "../lib/blackHole";
 
 // Tier 3 balance constants — PLACEHOLDER, tune freely. Exported so the
 // Creation Window UI (SolarCreationWindow.tsx) can display/gate on the same
@@ -28,8 +33,12 @@ export interface GameState {
   energy: number;          // eV
   matter: number;
   stardust: number; // Cosmic Dust
+  /** Fe atoms captured one at a time out of the Fusion Chamber. Not spent on anything yet — just stored. */
+  capturedFe: number;
   lifetimeEnergy: number;  // eV
   buildings: Record<string, number>;
+  /** Repeatable Atom Injector throughput upgrades bought (each +10% atom rate). */
+  injectorThroughputLevel: number;
   upgrades: Set<string>;
   tier: number;
   prestigeMultiplier: number;
@@ -57,13 +66,28 @@ export interface GameState {
   feedBody: (bodyId: string) => void;
   tickSystemGrowth: (dt: number) => void;
 
+  // Tier 4 black hole / universe-mass state
+  blackHole: BlackHole;
+  unfedSystemsCount: number;
+  prestigedBlackHoles: PrestigedBlackHoleEntry[];
+  universeMassKg: number;
+  bigBangTriggered: boolean;
+
+  feedBlackHoleEnergy: () => void;
+  feedBlackHoleSystem: () => void;
+  tickBlackHole: (dt: number) => void;
+  tickUniverseMass: (dt: number) => void;
+  beginAnew: () => void;
+
   // Actions
   addEnergy: (amount: number, isClick?: boolean) => void;
   addMatter: (amount: number) => void;
+  addCapturedFe: (amount: number) => void;
   addFusionEnergy: (amount: number, elementReached: string) => void;
   discoverFusionElement: (elementId: string) => void;
   setFusionElementCounts: (counts: Record<string, number>) => void;
   buyBuilding: (id: string) => void;
+  buyInjectorThroughput: () => void;
   buyUpgrade: (id: string) => void;
   accelerateElement: (element: string, cost: number) => boolean;
   prestige: () => void;
@@ -80,8 +104,10 @@ const initialState = {
   energy: 0,
   matter: 0,
   stardust: 0,
+  capturedFe: 0,
   lifetimeEnergy: 0,
   buildings: {},
+  injectorThroughputLevel: 0,
   upgrades: new Set<string>(),
   tier: 1,
   prestigeMultiplier: 1,
@@ -95,6 +121,11 @@ const initialState = {
   currentSystem: createSolarSystem("system-1", 0),
   completedSystemsCount: 0,
   completedSystemsSummary: [] as { id: string; spectralClass: string; planetCount: number; completedAt: number }[],
+  blackHole: createBlackHole(),
+  unfedSystemsCount: 0,
+  prestigedBlackHoles: [] as PrestigedBlackHoleEntry[],
+  universeMassKg: 0,
+  bigBangTriggered: false,
 };
 
 /**
@@ -191,6 +222,10 @@ export const useGameState = create<GameState>()(
 
       addMatter: (amount: number) => {
         set((state) => ({ matter: state.matter + amount }));
+      },
+
+      addCapturedFe: (amount: number) => {
+        set((state) => ({ capturedFe: state.capturedFe + amount }));
       },
 
       discoverFusionElement: (elementId: string) => {
@@ -312,11 +347,61 @@ export const useGameState = create<GameState>()(
               currentSystem: createSolarSystem(`system-${state.completedSystemsCount + 2}`, Date.now()),
               completedSystemsCount: state.completedSystemsCount + 1,
               completedSystemsSummary: [...state.completedSystemsSummary, summary],
+              unfedSystemsCount: state.unfedSystemsCount + 1,
             };
           }
 
           return { matter, currentSystem: updatedSystem };
         });
+      },
+
+      feedBlackHoleEnergy: () => {
+        set((state) => {
+          if (state.completedSystemsCount < 1) return state;
+          if (state.energy < FEED_ENERGY_COST_EV) return state;
+          return {
+            energy: state.energy - FEED_ENERGY_COST_EV,
+            blackHole: feedEnergy(state.blackHole, FEED_ENERGY_COST_EV),
+          };
+        });
+      },
+
+      feedBlackHoleSystem: () => {
+        set((state) => {
+          if (state.completedSystemsCount < 1) return state;
+          if (state.unfedSystemsCount < 1) return state;
+          return {
+            unfedSystemsCount: state.unfedSystemsCount - 1,
+            blackHole: feedSystem(state.blackHole),
+          };
+        });
+      },
+
+      tickBlackHole: (dt: number) => {
+        set((state) => {
+          const { blackHole, energyEv } = tickBlackHoleDecay(state.blackHole, dt);
+          if (energyEv === 0) return { blackHole };
+          return {
+            blackHole,
+            energy: state.energy + energyEv,
+            lifetimeEnergy: state.lifetimeEnergy + energyEv,
+          };
+        });
+      },
+
+      tickUniverseMass: (dt: number) => {
+        set((state) => {
+          const universeMassKg = tickUniverseMassLedger(state.prestigedBlackHoles, state.universeMassKg, dt);
+          if (universeMassKg === state.universeMassKg) return state;
+          return {
+            universeMassKg,
+            bigBangTriggered: state.bigBangTriggered || isBigBangTriggered(universeMassKg),
+          };
+        });
+      },
+
+      beginAnew: () => {
+        get().resetSave();
       },
 
       tick: (energyDelta: number, matterDelta: number) => {
@@ -359,6 +444,19 @@ export const useGameState = create<GameState>()(
         }
       },
 
+      buyInjectorThroughput: () => {
+        const state = get();
+        const level = state.injectorThroughputLevel;
+        const cost = getBuildingCost("atom-injector", level);
+
+        if (state.buildings["atom-injector"] && state.energy >= cost) {
+          set((s) => ({
+            energy: s.energy - cost,
+            injectorThroughputLevel: level + 1
+          }));
+        }
+      },
+
       buyUpgrade: (id: string) => {
         const state = get();
         const upg = UPGRADES.find(u => u.id === id);
@@ -388,24 +486,28 @@ export const useGameState = create<GameState>()(
 
       prestige: () => {
         const state = get();
-        const earnedDust = calculateCosmicDust(state.lifetimeEnergy);
+        if (state.tier < 4 || !isSupermassive(state.blackHole)) return;
 
-        // Placeholder gate: max tier is now 4 (Galactic/Black Hole Chamber).
-        // Once the black hole mechanic exists this should check isSupermassive
-        // instead of just having reached the tier.
-        if (state.tier >= 4 && earnedDust >= 1) {
-          const newStardust = state.stardust + earnedDust;
-          const newMultiplier = 1 + (newStardust * 0.1);
-          
-          set({
-            ...initialState,
-            buildings: {},
-            upgrades: new Set<string>(),
-            stardust: newStardust,
-            prestigeMultiplier: newMultiplier,
-            clickPower: newMultiplier
-          });
-        }
+        const earnedDust = stardustFromBlackHoleMass(state.blackHole.massKg);
+        if (earnedDust < 1) return;
+
+        const newStardust = state.stardust + earnedDust;
+        const newMultiplier = 1 + (newStardust * 0.1);
+        const ledgerEntry: PrestigedBlackHoleEntry = { massKg: state.blackHole.massKg, prestigedAt: Date.now() };
+        const prestigedBlackHoles = [...state.prestigedBlackHoles, ledgerEntry];
+        const universeMassKg = state.universeMassKg + ledgerEntry.massKg;
+
+        set({
+          ...initialState,
+          buildings: {},
+          upgrades: new Set<string>(),
+          stardust: newStardust,
+          prestigeMultiplier: newMultiplier,
+          clickPower: newMultiplier,
+          prestigedBlackHoles,
+          universeMassKg,
+          bigBangTriggered: state.bigBangTriggered || isBigBangTriggered(universeMassKg),
+        });
       },
 
       resetSave: () => {

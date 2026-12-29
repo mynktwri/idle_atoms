@@ -8,15 +8,39 @@
 /** `pos` is in reaction-window world coords; omit it for a random position. */
 export type SpawnListener = (pos?: { x: number; y: number }) => void;
 
-const listeners = new Set<SpawnListener>();
+/** Each chamber that can receive a released atom. */
+export type ChamberId = "fusion" | "reaction" | "stellar";
 
-/** Subscribe to spawn requests. Returns an unsubscribe function. */
-export function onSpawnAtom(fn: SpawnListener): () => void {
-  listeners.add(fn);
+const listeners = new Map<SpawnListener, ChamberId>();
+
+/** Subscribe a chamber to spawn requests. Returns an unsubscribe function. */
+export function onSpawnAtom(chamber: ChamberId, fn: SpawnListener): () => void {
+  listeners.set(fn, chamber);
   return () => { listeners.delete(fn); };
 }
 
-/** Ask the reaction window to spawn one atom. No-op if it isn't mounted. */
+/** Per-chamber auto-release flags. Missing = on. */
+const autoRelease = new Map<ChamberId, boolean>();
+const toggleListeners = new Set<() => void>();
+
+export function getAutoRelease(chamber: ChamberId): boolean {
+  return autoRelease.get(chamber) ?? true;
+}
+
+export function setAutoRelease(chamber: ChamberId, on: boolean): void {
+  autoRelease.set(chamber, on);
+  for (const fn of toggleListeners) fn();
+}
+
+/** Subscribe to toggle changes (for useSyncExternalStore). Returns an unsubscribe function. */
+export function onAutoReleaseChange(fn: () => void): () => void {
+  toggleListeners.add(fn);
+  return () => { toggleListeners.delete(fn); };
+}
+
+/** Ask every chamber with auto-release on to spawn one atom. No-op for chambers that are off or not mounted. */
 export function requestSpawnAtom(pos?: { x: number; y: number }): void {
-  for (const fn of listeners) fn(pos);
+  for (const [fn, chamber] of listeners) {
+    if (getAutoRelease(chamber)) fn(pos);
+  }
 }

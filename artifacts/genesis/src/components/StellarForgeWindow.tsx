@@ -1,3 +1,5 @@
+import { ClearChamberButton } from "./ClearChamberButton";
+import { ReleaseToggleButton } from "./ReleaseToggleButton";
 import { useRef, useEffect, useCallback, useState } from "react";
 import { useGameState } from "../hooks/useGameState";
 import { onSpawnAtom } from "../lib/atomSpawner";
@@ -13,6 +15,7 @@ import {
   snapshotIgnition,
   makeForgeAtom,
   FORGE_ATOM_RADIUS,
+  CENTRAL_PULL_ACCEL,
   type ForgeAtom,
 } from "../lib/stellarForgePhysics";
 import { Button } from "@/components/ui/button";
@@ -47,6 +50,14 @@ const WINDOW_RADIUS = 20;
  * so deriving the sprite from it keeps the ignited render reload-safe.
  */
 export const IGNITED_STAR_RENDER_SCALE = 6; // px per solar mass, tunable
+
+const GRAVITY_MULT_MIN = 10;
+const GRAVITY_MULT_MAX = 30;
+
+// One-way membrane around the center of gravity: atoms inside can't leave,
+// atoms outside can enter freely.
+const CONTAINMENT_RADIUS = 90; // px, tunable
+const CONTAINMENT_RESTITUTION = 0.65; // 0 = fully inelastic, 1 = perfectly elastic
 
 function randomSpawnPoint(hw: number, hh: number): { x: number; y: number } {
   return {
@@ -84,11 +95,23 @@ export function StellarForgeWindow() {
   const lastDisplayPushRef = useRef(0);
   const [atomCount, setAtomCount] = useState(0);
 
+  // Gravity slider: 10x to 30x CENTRAL_PULL_ACCEL, read live by the rAF tick
+  // loop via the ref (same pattern as lockedRef/starRef — the loop closure is
+  // set up once and can't see later renders' state directly).
+  const [gravityMultiplier, setGravityMultiplier] = useState(GRAVITY_MULT_MIN);
+  const gravityMultiplierRef = useRef(gravityMultiplier);
+  gravityMultiplierRef.current = gravityMultiplier;
+
   const spawnAtom = useCallback((x: number, y: number) => {
     if (lockedRef.current) return;
     atomsRef.current.push(makeForgeAtom(x, y));
     setAtomCount(c => c + 1);
   }, []);
+
+  useEffect(() => onSpawnAtom("stellar", pos => {
+    const p = pos ?? randomSpawnPoint(halfWRef.current, halfHRef.current);
+    spawnAtom(p.x, p.y);
+  }), [spawnAtom]);
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -126,8 +149,10 @@ export function StellarForgeWindow() {
       const atoms = atomsRef.current;
 
       if (!lockedRef.current) {
-        applyCentralPull(atoms, dt);
+        applyCentralPull(atoms, dt, CENTRAL_PULL_ACCEL * gravityMultiplierRef.current);
         applyForgeGravity(atoms, dt);
+
+        const wasInside = atoms.map(a => Math.hypot(a.x, a.y) <= CONTAINMENT_RADIUS);
 
         for (const a of atoms) {
           a.x += a.vx * dt; a.y += a.vy * dt;
@@ -150,6 +175,19 @@ export function StellarForgeWindow() {
           }
         }
         heatPoolJRef.current = decayHeatPool(heatPoolJRef.current, dt) + frameHeatJ;
+
+        // Containment: atoms that started the frame inside the circle are
+        // pushed back to the boundary and have outward velocity mostly absorbed (restitution below).
+        for (let i = 0; i < atoms.length; i++) {
+          if (!wasInside[i]) continue;
+          const a = atoms[i];
+          const dist = Math.hypot(a.x, a.y);
+          if (dist <= CONTAINMENT_RADIUS) continue;
+          const nx = a.x / dist, ny = a.y / dist;
+          a.x = nx * CONTAINMENT_RADIUS; a.y = ny * CONTAINMENT_RADIUS;
+          const vr = a.vx * nx + a.vy * ny;
+          if (vr > 0) { a.vx -= (1 + CONTAINMENT_RESTITUTION) * vr * nx; a.vy -= (1 + CONTAINMENT_RESTITUTION) * vr * ny; }
+        }
 
         const coreTemperatureK = computeCoreTemperatureK(atoms, heatPoolJRef.current);
 
@@ -190,6 +228,14 @@ export function StellarForgeWindow() {
         ctx.fill();
       };
 
+      if (!lockedRef.current) {
+        ctx.beginPath();
+        ctx.arc(hw * dpr, hh * dpr, CONTAINMENT_RADIUS * dpr, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(255,255,255,0.22)";
+        ctx.lineWidth = 1.5 * dpr;
+        ctx.stroke();
+      }
+
       if (lockedRef.current) {
         // Atom refs are never persisted (no in-canvas physics state survives
         // reload), but `star` is — so on a fresh mount post-reload,
@@ -217,11 +263,6 @@ export function StellarForgeWindow() {
     };
   }, []);
 
-  useEffect(() => onSpawnAtom(pos => {
-    const p = pos ?? randomSpawnPoint(halfWRef.current, halfHRef.current);
-    spawnAtom(p.x, p.y);
-  }), [spawnAtom]);
-
   const handleClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     const mount = mountRef.current;
     if (!mount) return;
@@ -231,13 +272,17 @@ export function StellarForgeWindow() {
     spawnAtom(wx, wy);
   }, [spawnAtom]);
 
-  const handleConfirmNewStar = useCallback(() => {
+  const clearAtoms = useCallback(() => {
     atomsRef.current = [];
     heatPoolJRef.current = 0;
     setDisplayTempK(0);
     setAtomCount(0);
+  }, []);
+
+  const handleConfirmNewStar = useCallback(() => {
+    clearAtoms();
     rerollForgeTarget();
-  }, [rerollForgeTarget]);
+  }, [clearAtoms, rerollForgeTarget]);
 
   return (
     <div className="flex flex-col gap-2" style={{ width: WINDOW_WIDTH }}>
@@ -248,8 +293,36 @@ export function StellarForgeWindow() {
         style={{ width: WINDOW_WIDTH, height: WINDOW_HEIGHT, borderRadius: WINDOW_RADIUS, flexShrink: 0 }}
         className="relative overflow-hidden bg-black cursor-crosshair border border-white/10"
       >
+        <ClearChamberButton onClear={clearAtoms} />
+        <ReleaseToggleButton chamber="stellar" />
         <div className="absolute bottom-3 left-3 pointer-events-none select-none opacity-35 font-mono text-[10px] text-muted-foreground tracking-widest">
           STELLAR FORGE
+        </div>
+
+        {/* Gravity slider — live-scales CENTRAL_PULL_ACCEL from 10x to 30x. */}
+        <div
+          className="absolute top-1/2 right-3 -translate-y-1/2 z-10 flex flex-col items-center gap-2
+                     bg-white/10 backdrop-blur-sm rounded-full py-3 px-1.5"
+          onClick={e => e.stopPropagation()}
+        >
+          <span className="font-mono text-[9px] text-white/70 select-none">
+            {gravityMultiplier.toFixed(1)}x
+          </span>
+          <input
+            type="range"
+            min={GRAVITY_MULT_MIN}
+            max={GRAVITY_MULT_MAX}
+            step={0.1}
+            value={gravityMultiplier}
+            disabled={forgeLocked}
+            onChange={e => setGravityMultiplier(parseFloat(e.target.value))}
+            data-testid="slider-forge-gravity"
+            className="h-32 w-2 cursor-pointer accent-orange-400 opacity-70 disabled:opacity-30 disabled:cursor-not-allowed"
+            style={{ writingMode: "vertical-lr", direction: "rtl" }}
+          />
+          <span className="font-mono text-[8px] text-white/40 select-none tracking-widest">
+            GRAVITY
+          </span>
         </div>
       </div>
 

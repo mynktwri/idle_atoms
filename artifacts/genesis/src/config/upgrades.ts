@@ -66,6 +66,14 @@ export const UPGRADES: UpgradeConfig[] = [
     targetBuilding: "accelerated-fusion"
   },
   {
+    id: "auto-capture-fe",
+    name: "Automated Capture",
+    description: "Automatically captures five Fe atoms per second from the Fusion Chamber.",
+    cost: 5000,      // 5.00 keV
+    unlockCondition: (state) => (state.capturedFe || 0) >= 100,
+    effect: "Auto-capture 5 Fe/s"
+  },
+  {
     id: "auto-collide-1",
     name: "Automated Lab",
     description: "+1 eV/sec passive click income added to production.",

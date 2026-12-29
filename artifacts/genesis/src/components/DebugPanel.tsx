@@ -5,10 +5,11 @@ import { TIERS } from "../config/tiers";
 import { joulesToEv } from "../lib/energyUnits";
 import { DEBUG_ENABLED } from "../config/debug";
 
+const TEN_KEV_IN_EV = 1e4;
 const ONE_GIGAJOULE_IN_EV = joulesToEv(1e9);
 
 /**
- * Dev-only cheat panel: jump to any tier, or grant 1 GJ of energy.
+ * Dev-only cheat panel: jump to any tier, or grant 10 keV / 1 GJ of energy.
  * Gated entirely by DEBUG_ENABLED (config/debug.ts) — flip that off to
  * remove the button from the game with no other changes needed.
  */
@@ -53,6 +54,15 @@ export function DebugPanel() {
           ))}
 
           <div className="h-px bg-white/10 my-1" />
+
+          <button
+            onClick={() => addEnergy(TEN_KEV_IN_EV)}
+            className="text-xs font-mono text-left px-2 py-1 rounded
+                       bg-white/5 text-white hover:bg-amber-500/20 transition-colors"
+            data-testid="button-debug-add-kev"
+          >
+            +10 keV Energy
+          </button>
 
           <button
             onClick={() => addEnergy(ONE_GIGAJOULE_IN_EV)}

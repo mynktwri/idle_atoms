@@ -1,4 +1,4 @@
-import { BUILDINGS } from "../config/buildings";
+import { BUILDINGS, INJECTOR_THROUGHPUT_STEP } from "../config/buildings";
 import { useGameState } from "../hooks/useGameState";
 import { getBuildingCost } from "../lib/gameLogic";
 import { formatNumber } from "../lib/formatNumber";
@@ -39,7 +39,10 @@ export function BuildingPanel() {
             <div className="flex justify-between items-end mt-4">
               <div className="flex flex-col">
                 <span className="text-[10px] uppercase font-mono text-muted-foreground">Output</span>
-                <span className="text-xs font-mono">+{formatEnergyRate(b.baseOutput)}</span>
+                {b.baseOutput > 0 && <span className="text-xs font-mono">+{formatEnergyRate(b.baseOutput)}</span>}
+                {b.atomsPerSec && (
+                  <span className="text-xs font-mono">+{formatNumber(b.atomsPerSec * (1 + INJECTOR_THROUGHPUT_STEP * state.injectorThroughputLevel))} atoms/s per chamber</span>
+                )}
                 {b.matterOutput && (
                   <span className="text-xs font-mono text-secondary mt-0.5">+{formatNumber(b.matterOutput)} M/s</span>
                 )}
@@ -58,6 +61,30 @@ export function BuildingPanel() {
                 {formatEnergy(cost)}
               </button>
             </div>
+
+            {b.atomsPerSec && count > 0 && (() => {
+              const tCost = getBuildingCost(b.id, state.injectorThroughputLevel);
+              const tAfford = state.energy >= tCost;
+              return (
+                <div className="flex justify-between items-center mt-3 pt-3 border-t border-border/40">
+                  <span className="text-[10px] uppercase font-mono text-muted-foreground">
+                    Throughput +{Math.round(INJECTOR_THROUGHPUT_STEP * 100)}% (Lv {state.injectorThroughputLevel})
+                  </span>
+                  <button
+                    disabled={!tAfford}
+                    onClick={() => state.buyInjectorThroughput()}
+                    data-testid="button-buy-injector-throughput"
+                    className={`px-3 py-1 rounded-md font-mono text-xs font-bold transition-all ${
+                      tAfford
+                        ? 'bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30'
+                        : 'bg-muted text-muted-foreground cursor-not-allowed border border-border'
+                    }`}
+                  >
+                    {formatEnergy(tCost)}
+                  </button>
+                </div>
+              );
+            })()}
           </div>
         );
       })}

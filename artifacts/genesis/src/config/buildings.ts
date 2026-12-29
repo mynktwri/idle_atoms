@@ -7,7 +7,11 @@ export interface BuildingConfig {
   baseOutput: number;   // eV/sec per building (base, before upgrades)
   unlockTier: number;   // which tier unlocks this building (1–4)
   matterOutput?: number; // matter/sec if it produces matter too
+  atomsPerSec?: number;  // atoms/sec streamed into each enabled chamber, per building
 }
+
+/** Each Injector Throughput upgrade adds this much to the injector's atom rate (additive). */
+export const INJECTOR_THROUGHPUT_STEP = 0.1;
 
 /**
  * The ladder starts at eV — a first Atom Collider costs about what two
@@ -46,5 +50,15 @@ export const BUILDINGS: BuildingConfig[] = [
     baseOutput: 5,       // eV/s
     unlockTier: 3,
     matterOutput: 0.05
+  },
+  {
+    id: "atom-injector",
+    name: "Atom Injector",
+    description: "Feeds a steady stream of atoms into every enabled chamber.",
+    baseCost: 150 * 1.15, // 1.15× the Fusion Chamber's tier 2 threshold (150 eV)
+    costScaling: 1.15,
+    baseOutput: 0,
+    unlockTier: 2,
+    atomsPerSec: 1
   }
 ];

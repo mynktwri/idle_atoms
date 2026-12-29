@@ -1,3 +1,5 @@
+import { ClearChamberButton } from "./ClearChamberButton";
+import { ReleaseToggleButton } from "./ReleaseToggleButton";
 import { useRef, useEffect, useCallback } from "react";
 import * as THREE from "three";
 import { useGameState } from "../hooks/useGameState";
@@ -6,7 +8,8 @@ import {
   resolveCollision, applyNeighborGravity,
   HYDROGEN_MASS_KG, type Photoelectron,
 } from "../lib/atomPhysics";
-import { joulesToEv } from "../lib/energyUnits";
+import { joulesToEv, EV_PER_JOULE } from "../lib/energyUnits";
+import { computeRates } from "../lib/gameLogic";
 
 // ─── window dimensions — adjust these freely ─────────────────────────────────
 const WINDOW_WIDTH   = 560;   // px
@@ -43,6 +46,26 @@ const IONIZE_REWARD_EV = 5;
 
 // Photoelectron spark brightness multiplier (40% brighter than the original spark)
 const SPARK_BRIGHTNESS = 1.4;
+
+// ── TUNING: border glow, driven by passive eV/s output ──────────────────────
+// Log-scaled since eV/s spans many orders of magnitude over a playthrough —
+// a linear scale would saturate almost immediately. Glow maxes out — and the
+// chamber stops accepting new atoms — at 1 J/s (EV_PER_JOULE eV/s).
+const GLOW_COLOR_RGB = "255, 106, 0"; // deep sodium orange
+const GLOW_MAX_RATE_EV_S = EV_PER_JOULE; // 1 J/s, tunable
+
+function glowIntensity(energyDeltaEvPerSec: number): number {
+  if (energyDeltaEvPerSec <= 0) return 0;
+  return Math.min(1, Math.log10(energyDeltaEvPerSec + 1) / Math.log10(GLOW_MAX_RATE_EV_S + 1));
+}
+
+function borderGlowBoxShadow(intensity: number): string | undefined {
+  if (intensity <= 0) return undefined;
+  const blur = 8 + 40 * intensity;
+  const spread = 2 + 10 * intensity;
+  const alpha = 0.15 + 0.55 * intensity;
+  return `inset 0 0 ${blur}px ${spread}px rgba(${GLOW_COLOR_RGB}, ${alpha})`;
+}
 
 // ─── debris sparks — non-colliding particles thrown off by a reaction ─────────
 interface DebrisSpec {
@@ -211,6 +234,13 @@ export function ReactionWindow() {
   // Kept in a ref so the rAF loop never closes over a stale store snapshot
   const stateRef = useRef(state);
   stateRef.current = state;
+  const energyDeltaEvPerSec = computeRates(state).energyDelta;
+  const isOverloaded = energyDeltaEvPerSec >= GLOW_MAX_RATE_EV_S;
+  const borderGlow = borderGlowBoxShadow(glowIntensity(energyDeltaEvPerSec));
+  // Read by the click handler / spawn-request listener (both set up once via
+  // `[]`-deps effects), same pattern as tierRef below.
+  const overloadedRef = useRef(isOverloaded);
+  overloadedRef.current = isOverloaded;
 
   // Physics state
   const atomsRef  = useRef<Atom[]>([]);
@@ -234,6 +264,7 @@ export function ReactionWindow() {
 
   // Set by whichever render path is active; spawns one atom at world (x, y)
   const addAtomRef = useRef<((x: number, y: number) => void) | null>(null);
+  const clearAtomsRef = useRef<(() => void) | null>(null);
 
   // Canvas 2D flash + spark state (fallback path)
   const c2dFlashRef = useRef<{ x: number; y: number; life: number; maxLife: number; color: string }[]>([]);
@@ -384,6 +415,7 @@ export function ReactionWindow() {
       };
 
       addAtomRef.current = addAtom;
+      clearAtomsRef.current = () => { for (let i = atomsRef.current.length - 1; i >= 0; i--) removeAtom(i); };
 
       const tick = (now: number) => {
         rafRef.current = requestAnimationFrame(tick);
@@ -483,6 +515,7 @@ export function ReactionWindow() {
         cancelAnimationFrame(rafRef.current);
         ro.disconnect();
         addAtomRef.current = null;
+        clearAtomsRef.current = null;
         renderer!.dispose();
         if (mount.contains(renderer!.domElement)) mount.removeChild(renderer!.domElement);
       };
@@ -510,6 +543,7 @@ export function ReactionWindow() {
     // The window starts empty — atoms only exist once the player adds them
     atomsRef.current = [];
     addAtomRef.current = (x, y) => { atomsRef.current.push(makeAtom(x, y)); };
+    clearAtomsRef.current = () => { atomsRef.current = []; };
 
     const tick = (now: number) => {
       rafRef.current = requestAnimationFrame(tick);
@@ -662,13 +696,15 @@ export function ReactionWindow() {
   }, [state.tier]);
 
   // ── external spawn requests (the ADD ATOM button) ────────────────────────
-  useEffect(() => onSpawnAtom(pos => {
+  useEffect(() => onSpawnAtom("reaction", pos => {
+    if (overloadedRef.current) return;
     const p = pos ?? randomSpawnPoint(halfWRef.current, halfHRef.current);
     addAtomRef.current?.(p.x, p.y);
   }), []);
 
   // ── click handler — spawns an atom, awards nothing ───────────────────────
   const handleClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    if (overloadedRef.current) return;
     const mount = mountRef.current;
     if (!mount) return;
     const rect = mount.getBoundingClientRect();
@@ -707,11 +743,17 @@ export function ReactionWindow() {
         height:       WINDOW_HEIGHT,
         borderRadius: WINDOW_RADIUS,
         flexShrink:   0,
+        boxShadow:    borderGlow,
+        transition:   "box-shadow 0.3s ease-out",
       }}
-      className="relative overflow-hidden bg-black cursor-crosshair border border-white/10"
+      className={`relative overflow-hidden bg-black border border-white/10 ${
+        isOverloaded ? "cursor-not-allowed reaction-chamber-glow-pulse" : "cursor-crosshair"
+      }`}
     >
+      <ClearChamberButton onClear={() => clearAtomsRef.current?.()} />
+      <ReleaseToggleButton chamber="reaction" />
       <div className="absolute bottom-3 left-3 pointer-events-none select-none opacity-35 font-mono text-[10px] text-muted-foreground tracking-widest">
-        REACTION CHAMBER
+        {isOverloaded ? "REACTION CHAMBER — OVERLOADED" : "REACTION CHAMBER"}
       </div>
     </div>
   );

@@ -34,7 +34,7 @@ export function makeForgeAtom(x: number, y: number): ForgeAtom {
 // CENTRAL WELL — a small constant pull toward chamber center, independent of
 // mass/distance ("gently pulls all atoms to the center").
 // ---------------------------------------------------------------------------
-export const CENTRAL_PULL_ACCEL = 6; // px/sec^2, tunable
+export const CENTRAL_PULL_ACCEL = 60; // px/sec^2, tunable
 
 export function applyCentralPull(
   atoms: ForgeAtom[],
@@ -81,7 +81,7 @@ export function applyForgeGravity(atoms: ForgeAtom[], dt: number): void {
 // impulse, e=0, same impulse formula shape as atomPhysics.ts's ionize case).
 // ---------------------------------------------------------------------------
 export const FORGE_ATOM_RADIUS = 2.5; // px, tunable — all atoms are hydrogen for now
-export const MAX_OVERLAP_PCT = 0.15;  // tunable — max allowed compression depth
+export const MAX_OVERLAP_PCT = 0.55;  // tunable — max allowed compression depth
 
 export interface CompressionResult {
   /** Joules that exceeded the MAX_OVERLAP_PCT positional-correction budget for this pair. */

@@ -1,8 +1,12 @@
-import { useRef, useEffect, useCallback } from "react";
+import { ClearChamberButton } from "./ClearChamberButton";
+import { ReleaseToggleButton } from "./ReleaseToggleButton";
+import { useRef, useEffect, useCallback, useState } from "react";
 import { useGameState } from "../hooks/useGameState";
 import { onSpawnAtom } from "../lib/atomSpawner";
 import { onAccelerateElement } from "../lib/fusionAccelerator";
+import { onCaptureFe } from "../lib/feCapture";
 import { applyNeighborGravity } from "../lib/atomPhysics";
+import { applyCentralPull, CENTRAL_PULL_ACCEL } from "../lib/stellarForgePhysics";
 import { resolveFusionCollision, makeFusionAtom, type FusionAtom } from "../lib/fusionPhysics";
 import { FUSION_ELEMENTS, FUSION_ELEMENT_ORDER, ACCELERATE_SPEED_BOOST } from "../lib/fusionChain";
 import { formatEnergyRate } from "../lib/energyUnits";
@@ -25,6 +29,14 @@ const GRAVITY_SCALE = 1e42;
 const GRAVITY_SOFTENING = 4;
 
 const MERGE_FLASH_SEC = 0.4;
+
+const GRAVITY_MULT_MIN = 10;
+const GRAVITY_MULT_MAX = 30;
+
+// One-way membrane around the center of gravity: atoms inside can't leave,
+// atoms outside can enter freely.
+const CONTAINMENT_RADIUS = 90; // px, tunable
+const CONTAINMENT_RESTITUTION = 0.65; // 0 = fully inelastic, 1 = perfectly elastic
 
 function atomRadius(massNumber: number): number {
   return ATOM_RADIUS_BASE * Math.cbrt(massNumber);
@@ -57,6 +69,9 @@ export function FusionWindow() {
   discoverFusionElementRef.current = discoverFusionElement;
   const setFusionElementCountsRef = useRef(setFusionElementCounts);
   setFusionElementCountsRef.current = setFusionElementCounts;
+  const addCapturedFe = useGameState(s => s.addCapturedFe);
+  const addCapturedFeRef = useRef(addCapturedFe);
+  addCapturedFeRef.current = addCapturedFe;
 
   const atomsRef = useRef<FusionAtom[]>([]);
   const halfWRef = useRef(280);
@@ -65,6 +80,13 @@ export function FusionWindow() {
   const prevTRef = useRef(0);
   const flashesRef = useRef<FusionFlash[]>([]);
   const lastCountsPushRef = useRef(0);
+
+  // Central gravity slider, read live by the rAF loop via the ref.
+  const [gravityMultiplier, setGravityMultiplier] = useState(GRAVITY_MULT_MIN);
+  const gravityMultiplierRef = useRef(gravityMultiplier);
+  gravityMultiplierRef.current = gravityMultiplier;
+
+  const clearAtoms = useCallback(() => { atomsRef.current = []; }, []);
 
   const spawnAtom = useCallback((x: number, y: number) => {
     atomsRef.current.push(makeFusionAtom(x, y, "H"));
@@ -106,6 +128,8 @@ export function FusionWindow() {
       const atoms = atomsRef.current;
 
       applyNeighborGravity(atoms as any, dt, GRAVITY_NEIGHBORS, GRAVITY_SCALE, GRAVITY_SOFTENING);
+      applyCentralPull(atoms, dt, CENTRAL_PULL_ACCEL * gravityMultiplierRef.current);
+      const wasInside = atoms.map(a => Math.hypot(a.x, a.y) <= CONTAINMENT_RADIUS);
 
       // Integrate, decay flash tint, age
       for (const a of atoms) {
@@ -163,6 +187,18 @@ export function FusionWindow() {
           }
         }
       }
+      // Containment: atoms that started the frame inside the circle are
+      // pushed back to the boundary and have outward velocity mostly absorbed (restitution below).
+      for (let i = 0; i < atoms.length; i++) {
+        if (!wasInside[i]) continue;
+        const a = atoms[i];
+        const dist = Math.hypot(a.x, a.y);
+        if (dist <= CONTAINMENT_RADIUS) continue;
+        const nx = a.x / dist, ny = a.y / dist;
+        a.x = nx * CONTAINMENT_RADIUS; a.y = ny * CONTAINMENT_RADIUS;
+        const vr = a.vx * nx + a.vy * ny;
+        if (vr > 0) { a.vx -= (1 + CONTAINMENT_RESTITUTION) * vr * nx; a.vy -= (1 + CONTAINMENT_RESTITUTION) * vr * ny; }
+      }
       // Expired (unstable Be-8 that never captured a third He) despawn silently
       for (let i = atoms.length - 1; i >= 0; i--) {
         if (atoms[i].life <= 0) toRemove.add(i);
@@ -185,6 +221,11 @@ export function FusionWindow() {
 
       // Render
       ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.beginPath();
+      ctx.arc(hw * dpr, hh * dpr, CONTAINMENT_RADIUS * dpr, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(255,255,255,0.22)";
+      ctx.lineWidth = 1.5 * dpr;
+      ctx.stroke();
       for (const a of atomsRef.current) {
         const el = FUSION_ELEMENTS[a.element];
         const r = atomRadius(el.massNumber);
@@ -231,10 +272,25 @@ export function FusionWindow() {
     };
   }, []);
 
-  useEffect(() => onSpawnAtom(pos => {
+  useEffect(() => onSpawnAtom("fusion", pos => {
     const p = pos ?? randomSpawnPoint(halfWRef.current, halfHRef.current);
     spawnAtom(p.x, p.y);
   }), [spawnAtom]);
+
+  useEffect(() => onCaptureFe((all) => {
+    const atoms = atomsRef.current;
+    if (all) {
+      const feCount = atoms.filter(a => a.element === "Fe").length;
+      if (feCount === 0) return;
+      atomsRef.current = atoms.filter(a => a.element !== "Fe");
+      addCapturedFeRef.current(feCount);
+      return;
+    }
+    const idx = atoms.findIndex(a => a.element === "Fe");
+    if (idx === -1) return;
+    atomsRef.current = atoms.filter((_, i) => i !== idx);
+    addCapturedFeRef.current(1);
+  }), []);
 
   useEffect(() => onAccelerateElement(element => {
     for (const a of atomsRef.current) {
@@ -268,6 +324,8 @@ export function FusionWindow() {
         style={{ width: WINDOW_WIDTH, height: WINDOW_HEIGHT, borderRadius: WINDOW_RADIUS, flexShrink: 0 }}
         className="relative overflow-hidden bg-black cursor-crosshair border border-white/10"
       >
+        <ClearChamberButton onClear={clearAtoms} />
+        <ReleaseToggleButton chamber="fusion" />
         <div className="absolute bottom-3 left-3 pointer-events-none select-none opacity-35 font-mono text-[10px] text-muted-foreground tracking-widest">
           FUSION CHAMBER
         </div>
@@ -276,6 +334,31 @@ export function FusionWindow() {
           data-testid="fusion-ev-per-sec"
         >
           {formatEnergyRate(fusionEvPerSec)}
+        </div>
+
+        {/* Gravity slider — live-scales CENTRAL_PULL_ACCEL from 10x to 30x. */}
+        <div
+          className="absolute top-1/2 right-3 -translate-y-1/2 z-10 flex flex-col items-center gap-2
+                     bg-white/10 backdrop-blur-sm rounded-full py-3 px-1.5"
+          onClick={e => e.stopPropagation()}
+        >
+          <span className="font-mono text-[9px] text-white/70 select-none">
+            {gravityMultiplier.toFixed(1)}x
+          </span>
+          <input
+            type="range"
+            min={GRAVITY_MULT_MIN}
+            max={GRAVITY_MULT_MAX}
+            step={0.1}
+            value={gravityMultiplier}
+            onChange={e => setGravityMultiplier(parseFloat(e.target.value))}
+            data-testid="slider-fusion-gravity"
+            className="h-32 w-2 cursor-pointer accent-orange-400 opacity-70"
+            style={{ writingMode: "vertical-lr", direction: "rtl" }}
+          />
+          <span className="font-mono text-[8px] text-white/40 select-none tracking-widest">
+            GRAVITY
+          </span>
         </div>
       </div>
 

@@ -1,17 +1,20 @@
-import { BUILDINGS } from "../config/buildings";
+import { BUILDINGS, INJECTOR_THROUGHPUT_STEP } from "../config/buildings";
 import { UPGRADES } from "../config/upgrades";
 import { GameState } from "../hooks/useGameState";
-
-/**
- * Lifetime energy (eV) that must be earned per point of Cosmic Dust.
- * Dust = floor(sqrt(lifetimeEnergy / this)), so the first point lands at 4 MeV.
- */
-export const DUST_ENERGY_DIVISOR = 4_000_000;
 
 export function getBuildingCost(buildingId: string, owned: number): number {
   const building = BUILDINGS.find(b => b.id === buildingId);
   if (!building) return Infinity;
   return building.baseCost * Math.pow(building.costScaling, owned);
+}
+
+/** Atoms/sec streamed into each enabled chamber: buildings × base rate × throughput upgrades. */
+export function computeAtomRate(state: GameState): number {
+  let perSec = 0;
+  BUILDINGS.forEach(building => {
+    perSec += (building.atomsPerSec || 0) * (state.buildings[building.id] || 0);
+  });
+  return perSec * (1 + INJECTOR_THROUGHPUT_STEP * (state.injectorThroughputLevel || 0));
 }
 
 /** All energy quantities here are in eV — see lib/energyUnits.ts. */
@@ -59,8 +62,4 @@ export function computeRates(state: GameState) {
   clickPower *= state.prestigeMultiplier;
 
   return { energyDelta, matterDelta, clickPower };
-}
-
-export function calculateCosmicDust(lifetimeEnergy: number): number {
-  return Math.floor(Math.sqrt(lifetimeEnergy / DUST_ENERGY_DIVISOR));
 }
